@@ -25,6 +25,7 @@ use App\Http\Controllers\HomepageTrustBadgeController;
 use App\Http\Controllers\HouseStoreController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\ManualPaymentController;
+use App\Http\Controllers\MarketingGroupController;
 use App\Http\Controllers\MediaAssetController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderReturnController;
@@ -215,6 +216,7 @@ Route::get('/site-info', [SiteInfoController::class, 'show']);
 Route::get('/popups', [SitePopupController::class, 'publicIndex']);
 Route::get('/store/brands', [CatalogTermController::class, 'brands']);
 Route::get('/store/delivery-groups', [DeliveryGroupController::class, 'publicIndex']);
+Route::get('/marketing/pixels', [MarketingGroupController::class, 'publicIndex']);
 Route::get('/store/tags', [CatalogTermController::class, 'tags']);
 Route::post('/coupons/validate', [CouponController::class, 'validateCode']);
 Route::post('/guest/orders/preview', [OrderController::class, 'previewGuest'])->middleware('throttle:30,1,guest-preview');
@@ -265,6 +267,10 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:payment_methods.manage'])->post('/payment-accounts', [ManualPaymentController::class, 'saveAccounts']);
     Route::middleware(['sanctum.type:admin', 'perm:rewards.manage'])->get('/wallet-rewards', [WalletRewardController::class, 'show']);
     Route::middleware(['sanctum.type:admin', 'perm:rewards.manage'])->post('/wallet-rewards', [WalletRewardController::class, 'save']);
+    Route::middleware(['sanctum.type:admin', 'perm:marketing_pixels.manage'])->get('/marketing-groups', [MarketingGroupController::class, 'index']);
+    Route::middleware(['sanctum.type:admin', 'perm:marketing_pixels.manage'])->post('/marketing-groups', [MarketingGroupController::class, 'store']);
+    Route::middleware(['sanctum.type:admin', 'perm:marketing_pixels.manage'])->post('/marketing-groups/{marketingGroup}', [MarketingGroupController::class, 'update']);
+    Route::middleware(['sanctum.type:admin', 'perm:marketing_pixels.manage'])->post('/marketing-groups/{marketingGroup}/delete', [MarketingGroupController::class, 'destroy']);
 
     Route::middleware(['sanctum.type:admin', 'perm:shipping_methods.manage'])->post('/shipping-methods', [ShippingMethodController::class, 'store']);
     Route::middleware(['sanctum.type:admin', 'perm:shipping_methods.manage'])->post('/shipping-methods/{shippingMethod}', [ShippingMethodController::class, 'update']);

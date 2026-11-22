@@ -21,6 +21,7 @@ use App\Models\Store;
 use App\Services\CheckoutService;
 use App\Services\CouponUsageLimitService;
 use App\Services\InventoryService;
+use App\Services\MarketingAttributionService;
 use App\Services\OrderNotificationService;
 use App\Services\ProductBundleService;
 use App\Services\SteadfastService;
@@ -38,7 +39,7 @@ use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
-    public function __construct(private InventoryService $inventory, private CheckoutService $checkout, private OrderNotificationService $notifications, private SteadfastService $steadfast, private StoreShippingService $storeShipping, private TurnstileService $turnstile, private SubOrderService $subOrders, private ProductBundleService $bundles) {}
+    public function __construct(private InventoryService $inventory, private CheckoutService $checkout, private OrderNotificationService $notifications, private SteadfastService $steadfast, private StoreShippingService $storeShipping, private TurnstileService $turnstile, private SubOrderService $subOrders, private ProductBundleService $bundles, private MarketingAttributionService $marketingAttributions) {}
 
     /**
      * A store sees the sub-orders carrying its lines: its own, or the shared
@@ -150,6 +151,7 @@ class OrderController extends Controller
             ])->values(),
             'shipping_groups' => collect($preview['shipping_groups'])->map(function (array $group) {
                 unset($group['_item_indexes']);
+
                 return $group;
             })->values(),
             'shipping_charge' => $preview['shipping_charge'], 'total' => $preview['total'],
@@ -717,13 +719,16 @@ class OrderController extends Controller
             $appliedDiscounts = $this->lockAppliedDiscounts($preview, $customer, $data['shipping_phone']);
             $shippingDiscounts = $this->checkout->applyShippingDiscounts(array_column($appliedDiscounts, 'coupon'), $preview['items'] ?? [], $shipping);
             $appliedDiscounts = array_values(array_filter(array_map(function (array $discount) use ($shippingDiscounts) {
-                if ($discount['coupon']->discount_kind !== 'shipping' && $discount['coupon']->applies_to !== 'shipping') return $discount;
+                if ($discount['coupon']->discount_kind !== 'shipping' && $discount['coupon']->applies_to !== 'shipping') {
+                    return $discount;
+                }
                 $discount['amount'] = $shippingDiscounts[$discount['coupon']->id] ?? 0.0;
                 $discount['shipping'] = true;
+
                 return $discount['amount'] > 0 ? $discount : null;
             }, $appliedDiscounts)));
             $coupon = $appliedDiscounts[0]['coupon'] ?? null;
-            $couponDiscount = round(array_sum(array_map(fn (array $discount) => !empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)) + $keptRedemptions->sum(fn (CouponRedemption $r) => (float) $r->discount_amount), 2);
+            $couponDiscount = round(array_sum(array_map(fn (array $discount) => ! empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)) + $keptRedemptions->sum(fn (CouponRedemption $r) => (float) $r->discount_amount), 2);
             $locked->storeGroups()->createMany(collect($shipping['groups'])->map(function (array $group) {
                 unset($group['shipping_options'], $group['_item_indexes']);
 
@@ -1353,7 +1358,10 @@ class OrderController extends Controller
     private function fulfillmentLineLabel(OrderItem $item): string
     {
         $variant = collect($item->variation_labels ?? [])->map(function ($label) {
-            if (! is_array($label)) return null;
+            if (! is_array($label)) {
+                return null;
+            }
+
             return $label['value'] ?? null;
         })->filter()->implode(', ');
 
@@ -1670,13 +1678,16 @@ class OrderController extends Controller
             $appliedDiscounts = $this->lockAppliedDiscounts($preview, $customer, $data['shipping_phone']);
             $shippingDiscounts = $this->checkout->applyShippingDiscounts(array_column($appliedDiscounts, 'coupon'), $preview['items'], $shipping);
             $appliedDiscounts = array_values(array_filter(array_map(function (array $discount) use ($shippingDiscounts) {
-                if ($discount['coupon']->discount_kind !== 'shipping' && $discount['coupon']->applies_to !== 'shipping') return $discount;
+                if ($discount['coupon']->discount_kind !== 'shipping' && $discount['coupon']->applies_to !== 'shipping') {
+                    return $discount;
+                }
                 $discount['amount'] = $shippingDiscounts[$discount['coupon']->id] ?? 0.0;
                 $discount['shipping'] = true;
+
                 return $discount['amount'] > 0 ? $discount : null;
             }, $appliedDiscounts)));
             $coupon = $appliedDiscounts[0]['coupon'] ?? null;
-            $couponDiscount = round(array_sum(array_map(fn (array $discount) => !empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)), 2);
+            $couponDiscount = round(array_sum(array_map(fn (array $discount) => ! empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)), 2);
             $manualDiscount = $exchangeReturn ? $subtotal : ($coupon ? 0.0 : $this->manualDiscountAmount($subtotal, $data['manual_discount_kind'] ?? null, (float) ($data['manual_discount_value'] ?? 0)));
             if ($exchangeReturn) {
                 $shipping['total'] = 0;
@@ -1749,11 +1760,13 @@ class OrderController extends Controller
             return $order->load(['items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
         });
 
+        $attributions = ! $isAdminOrder ? $this->marketingAttributions->createForOrder($order, $request, $data['marketing'] ?? []) : collect();
         $this->notifications->placed($order->load(['customer', 'items.seller']));
 
         return response()->json([
             'message' => 'Order placed successfully.',
             'order' => $order,
+            'marketing_attributions' => $attributions,
         ], 201);
     }
 
@@ -1815,6 +1828,13 @@ class OrderController extends Controller
     private function checkoutRules(): array
     {
         return [
+            'marketing' => ['sometimes', 'array'],
+            'marketing.consent' => ['sometimes', 'boolean'],
+            'marketing.event_ids' => ['sometimes', 'array', 'max:100'],
+            'marketing.event_ids.*' => ['string', 'max:100', 'regex:/^[A-Za-z0-9:_-]+$/'],
+            'marketing.fbp' => ['nullable', 'string', 'max:255'],
+            'marketing.fbc' => ['nullable', 'string', 'max:255'],
+            'marketing.event_source_url' => ['nullable', 'url', 'max:2000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'items.*.variation_id' => ['nullable', 'integer', 'exists:product_variations,id'],
@@ -1869,7 +1889,9 @@ class OrderController extends Controller
     /** Keep a shopper-selected image only when it is actually this product's media. */
     private function lineImage(Product $product, ?string $imageUrl): ?string
     {
-        if (!$imageUrl) return null;
+        if (! $imageUrl) {
+            return null;
+        }
 
         if (in_array($imageUrl, array_filter([$product->thumbnail, ...($product->gallery ?? [])]), true)) {
             return $imageUrl;

@@ -1,7 +1,8 @@
 <?php
 
-use App\Services\SupportInboxService;
 use App\Http\Controllers\MediaAssetController;
+use App\Services\MetaConversionsApiService;
+use App\Services\SupportInboxService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -17,6 +18,13 @@ Artisan::command('support:fetch-replies', function (SupportInboxService $inbox):
 
 Schedule::command('orders:expire-unpaid-manual')->everyMinute();
 Schedule::command('support:fetch-replies')->everyMinute()->withoutOverlapping();
+
+Artisan::command('marketing:send-meta-events', function (MetaConversionsApiService $meta): void {
+    $count = $meta->sendDue();
+    $this->info("Processed {$count} Meta conversion event(s).");
+})->purpose('Send pending Meta Conversions API purchase events');
+
+Schedule::command('marketing:send-meta-events')->everyMinute()->withoutOverlapping();
 
 Artisan::command('media:purge-trash', function (MediaAssetController $media): void {
     $count = $media->purgeExpired();
