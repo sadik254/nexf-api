@@ -40,6 +40,8 @@ class HomepageLayoutController extends Controller
             'sections.*.id' => ['required', 'string', 'max:60', 'distinct'],
             'sections.*.type' => ['required', Rule::in(['hero', 'trust', 'categories', 'trending', 'offerFour', 'offerWide', 'offerTwo', 'coupons', 'collection', 'reviews', 'featured', 'support', 'clients'])],
             'sections.*.enabled' => ['required', 'boolean'],
+            'sections.*.hideOnDesktop' => ['sometimes', 'boolean'],
+            'sections.*.hideOnMobile' => ['sometimes', 'boolean'],
             'sections.*.title' => ['sometimes', 'nullable', 'string', 'max:120'],
             'sections.*.subtitle' => ['sometimes', 'nullable', 'string', 'max:300'],
             'sections.*.clientsLayout' => ['sometimes', Rule::in(['grid', 'marquee'])],
@@ -72,6 +74,9 @@ class HomepageLayoutController extends Controller
             'sections.*.offer_set_id' => ['sometimes', 'nullable', 'integer', 'exists:homepage_offer_sets,id'],
         ]);
         foreach ($data['sections'] as $index => $section) {
+            if (! empty($section['hideOnDesktop']) && ! empty($section['hideOnMobile'])) {
+                throw ValidationException::withMessages(["sections.{$index}.hideOnDesktop" => 'A section cannot be hidden on both desktop and mobile. Turn the section off instead.']);
+            }
             foreach (['topProductIds', 'newProductIds', 'productIds', 'reviewIds'] as $key) {
                 $ids = $section[$key] ?? [];
                 if (count($ids) !== count(array_unique($ids))) {

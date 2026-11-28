@@ -25,4 +25,23 @@ class HomepageLayoutTest extends TestCase
             ['id' => 'collection', 'type' => 'collection', 'enabled' => true],
         ]])->assertUnprocessable();
     }
+
+    public function test_homepage_layout_persists_independent_desktop_and_mobile_visibility(): void
+    {
+        $admin = Admin::create(['name' => 'Layout owner', 'email' => 'layout-owner@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $sections = [['id' => 'hero', 'type' => 'hero', 'enabled' => true, 'hideOnDesktop' => true]];
+
+        $this->withToken($token)->postJson('/api/admin/homepage/layout', ['sections' => $sections])
+            ->assertOk()
+            ->assertJsonPath('0.hideOnDesktop', true)
+            ->assertJsonMissingPath('0.hideOnMobile');
+        $this->getJson('/api/homepage/layout')->assertOk()->assertJsonPath('0.hideOnDesktop', true);
+
+        $sections[0]['hideOnMobile'] = true;
+        $this->withToken($token)->postJson('/api/admin/homepage/layout', ['sections' => $sections])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('sections.0.hideOnDesktop')
+            ->assertJsonFragment(['A section cannot be hidden on both desktop and mobile. Turn the section off instead.']);
+    }
 }
