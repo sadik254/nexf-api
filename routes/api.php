@@ -452,8 +452,8 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/homepage/offer-sets/{offerSet}/blocks/reorder', [HomepageOfferBlockController::class, 'reorderBlocks'])->middleware('perm:storefront.edit');
     Route::post('/homepage/offer-sets/{offerSet}/blocks/{block}/delete', [HomepageOfferBlockController::class, 'destroyBlock'])->middleware('perm:storefront.edit');
     Route::post('/homepage/offer-blocks/{block}', [HomepageOfferBlockController::class, 'update'])->middleware('perm:storefront.edit');
-    Route::get('/homepage/layout', [HomepageLayoutController::class, 'show'])->middleware('perm:storefront.edit');
-    Route::post('/homepage/layout', [HomepageLayoutController::class, 'update'])->middleware('perm:storefront.edit');
+    Route::get('/homepage/layout', [HomepageLayoutController::class, 'show'])->middleware('perm:homepage_layout.edit');
+    Route::post('/homepage/layout', [HomepageLayoutController::class, 'update'])->middleware('perm:homepage_layout.edit');
     Route::post('/homepage/preview-products', [StoreProductController::class, 'previewHomepageProducts'])->middleware('perm:storefront.edit');
     Route::get('/site-info', [SiteInfoController::class, 'show'])->middleware('perm:site_info.edit');
     Route::post('/site-info', [SiteInfoController::class, 'update'])->middleware('perm:site_info.edit');
