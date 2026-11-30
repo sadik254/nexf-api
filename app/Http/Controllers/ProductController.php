@@ -86,9 +86,10 @@ class ProductController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($actor);
         $query = Product::query()
             ->with(['category', 'brand', 'tags', 'seller', 'variations', 'bundles.items', 'categoryPlacements.category.parent'])
-            ->where('seller_id', $actor->id)
+            ->whereIn('seller_id', $sellerIds)
             ->latest();
         $this->withListMetrics($query);
 
@@ -610,6 +611,13 @@ class ProductController extends Controller
     {
         $this->authorizeProductWrite($product, $request->user());
 
+        // A shared-delivery main store may operate a member's catalogue and
+        // stock, but ownership (and therefore deletion) stays with the store
+        // that created the product.
+        if ($request->user() instanceof Seller && (int) $product->seller_id !== (int) $request->user()->id) {
+            abort(404);
+        }
+
         if ($product->orderItems()->exists()) {
             return response()->json([
                 'message' => 'Products referenced by orders cannot be deleted. Mark the product inactive instead.',
@@ -652,7 +660,7 @@ class ProductController extends Controller
 
     private function authorizeProductRead(Product $product, $actor): void
     {
-        if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
+        if ($actor instanceof Seller && !app(\App\Services\SharedDeliveryAccessService::class)->canOperateProduct($actor, $product->seller_id)) {
             abort(403, 'Forbidden.');
         }
         if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
@@ -662,7 +670,7 @@ class ProductController extends Controller
 
     private function authorizeProductWrite(Product $product, $actor): void
     {
-        if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
+        if ($actor instanceof Seller && !app(\App\Services\SharedDeliveryAccessService::class)->canOperateProduct($actor, $product->seller_id)) {
             abort(403, 'Forbidden.');
         }
         if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {

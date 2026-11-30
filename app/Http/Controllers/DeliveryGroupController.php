@@ -53,8 +53,8 @@ class DeliveryGroupController extends Controller
     }
     private function shape(DeliveryGroup $group): array {
         $ids=array_map('intval',$group->seller_ids??[]);$sellers=Seller::whereIn('id',$ids)->get()->keyBy('id');$members=[];
-        if($group->includes_house)$members[]=['seller_id'=>null,'store_name'=>Store::primary()?->name??config('app.name')];
-        foreach($ids as $id)if($seller=$sellers->get($id))$members[]=['seller_id'=>$id,'store_name'=>$seller->store_name];
+        if($group->includes_house)$members[]=['seller_id'=>null,'store_name'=>Store::primary()?->name??config('app.name'),'store_slug'=>'admin'];
+        foreach($ids as $id)if($seller=$sellers->get($id))$members[]=['seller_id'=>$id,'store_name'=>$seller->store_name,'store_slug'=>$seller->store_slug];
         return ['id'=>$group->id,'name'=>$group->name,'seller_ids'=>$ids,'includes_house'=>(bool)$group->includes_house,'ships_from_seller_id'=>$group->ships_from_seller_id===null?null:(int)$group->ships_from_seller_id,'options'=>self::options($group->ships_from_seller_id),'members'=>$members];
     }
     private function admin(Request $request):void{$admin=$request->user();abort_unless($admin instanceof Admin&&in_array($admin->role,['admin','super_admin'],true),403);}

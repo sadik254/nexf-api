@@ -611,7 +611,9 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::post('/size-charts/{sizeChart}/delete', [SizeChartController::class, 'destroySeller'])->middleware('perm:products.delete');
 
     Route::get('/orders', [OrderController::class, 'indexSeller'])->middleware('perm:orders.view');
+    Route::post('/orders', [OrderController::class, 'storeSeller'])->middleware('perm:orders.manage');
     Route::get('/orders/{order}', [OrderController::class, 'showSeller'])->middleware('perm:orders.view');
+    Route::post('/orders/{order}', [OrderController::class, 'updateSellerOrder'])->middleware('perm:orders.manage');
     Route::post('/orders/{order}/items/{item}/fulfillment', [OrderController::class, 'fulfillSellerItem'])->middleware('perm:orders.manage');
     Route::post('/orders/{order}/groups/{group}', [OrderController::class, 'updateSellerGroup'])->middleware('perm:orders.manage');
     Route::post('/orders/{order}/groups/{group}/cancel', [OrderController::class, 'cancelSellerGroup'])->middleware('perm:orders.manage');

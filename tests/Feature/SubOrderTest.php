@@ -241,6 +241,61 @@ class SubOrderTest extends TestCase
         $this->assertSame(2, $group->items()->count());
     }
 
+    public function test_a_shared_delivery_main_store_can_create_and_read_an_order_for_its_members_products(): void
+    {
+        [, , $mainProduct, $mainSeller, , $memberSeller] = $this->fixtures();
+        $category = ProductCategory::firstOrFail();
+        $memberProduct = Product::create([
+            'seller_id' => $memberSeller->id,
+            'category_id' => $category->id,
+            'name' => 'Member Jacket',
+            'slug' => 'member-jacket',
+            'product_type' => 'simple',
+            'status' => 'active',
+            'default_selling_price' => 350,
+        ]);
+        ProductLot::create([
+            'product_id' => $memberProduct->id,
+            'lot_number' => 'MEMBER-JACKET',
+            'buying_price' => 80,
+            'selling_price' => 350,
+            'quantity' => 5,
+            'quantity_remaining' => 5,
+        ]);
+        \App\Models\DeliveryGroup::create([
+            'name' => 'Main store group',
+            'seller_ids' => [$mainSeller->id, $memberSeller->id],
+            'includes_house' => false,
+            'ships_from_seller_id' => $mainSeller->id,
+        ]);
+
+        $token = $mainSeller->createToken('t', ['seller:basic'])->plainTextToken;
+        $order = $this->withToken($token)->postJson('/api/seller/orders', [
+            'guest' => true,
+            'items' => [
+                ['product_id' => $mainProduct->id, 'quantity' => 1],
+                ['product_id' => $memberProduct->id, 'quantity' => 1],
+            ],
+            'payment_method_id' => PaymentMethod::where('code', 'cod')->value('id'),
+            'shipping_method_id' => ShippingMethod::value('id'),
+            'shipping_name' => 'Guest',
+            'shipping_phone' => '01700000000',
+            'shipping_address' => 'Dhaka',
+            'manual_discount_kind' => 'flat',
+            'manual_discount_value' => 25,
+        ])->assertCreated()->json('order');
+
+        $parcel = OrderStoreGroup::query()->where('order_id', $order['id'])->sole();
+        $this->assertSame($mainSeller->id, $parcel->seller_id);
+        $this->assertSame('seller', $parcel->ships_by);
+        $this->assertSame('25.00', $parcel->manual_discount);
+        $this->assertEqualsCanonicalizing([$mainSeller->id, $memberSeller->id], $parcel->items()->pluck('seller_id')->all());
+
+        $this->withToken($token)->getJson("/api/seller/orders/{$order['id']}")
+            ->assertOk()
+            ->assertJsonCount(2, 'items');
+    }
+
     public function test_returns_route_to_the_shipping_store_and_can_be_escalated(): void
     {
         [$customer, , $sellerProduct, $seller, $admin] = $this->fixtures();

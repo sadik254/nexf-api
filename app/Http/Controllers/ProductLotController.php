@@ -201,7 +201,7 @@ class ProductLotController extends Controller
 
     private function authorizeProduct(Product $product, $actor): void
     {
-        if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
+        if ($actor instanceof Seller && !app(\App\Services\SharedDeliveryAccessService::class)->canOperateProduct($actor, $product->seller_id)) {
             abort(403, 'Forbidden.');
         }
         if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {

@@ -250,13 +250,16 @@ class OrderController extends Controller
         /** @var Seller $seller */
         $seller = $request->user();
 
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
         return response()->json($this->paginateOrderList(
             Order::query()
                 ->visibleToSeller()
-                ->whereHas('items', fn ($query) => $query->where('seller_id', $seller->id))
+                ->where(fn ($orders) => $orders
+                    ->whereHas('items', fn ($items) => $items->where('seller_id', $seller->id))
+                    ->orWhereHas('storeGroups', fn ($groups) => $groups->where('seller_id', $seller->id)))
                 ->with([
                     'customer:id,name,email,phone',
-                    'items' => fn ($query) => $query->where('seller_id', $seller->id),
+                    'items' => fn ($query) => $query->whereIn('seller_id', $sellerIds),
                     'storeGroups' => $this->sellerGroups($seller->id),
                     'shippingMethod',
                 ])
@@ -268,17 +271,67 @@ class OrderController extends Controller
     {
         /** @var Seller $seller */
         $seller = $request->user();
-        abort_unless(! $order->isHeldFromSeller() && $order->items()->where('seller_id', $seller->id)->exists(), 404);
+        abort_unless(! $order->isHeldFromSeller() && ($order->items()->where('seller_id', $seller->id)->exists() || $order->storeGroups()->where('seller_id', $seller->id)->exists()), 404);
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
 
         $view = $this->sellerView($this->withLineStores($order->load([
             'customer:id,name,email,phone',
-            'items' => fn ($query) => $query->where('seller_id', $seller->id),
+            'items' => fn ($query) => $query->whereIn('seller_id', $sellerIds),
             'storeGroups' => $this->sellerGroups($seller->id),
             'shippingMethod',
         ]))->toArray(), $seller->id);
         $view['customer_history'] = $this->customerHistory($order);
 
         return response()->json($view);
+    }
+
+    /** Create a store-operated order through the same authoritative checkout flow. */
+    public function storeSeller(Request $request): JsonResponse
+    {
+        /** @var Seller $seller */
+        $seller = $request->user();
+        abort_unless($seller instanceof Seller, 403);
+        $data = $request->validate(['customer_id' => ['nullable', 'integer', 'exists:customers,id'], 'guest' => ['sometimes', 'boolean']] + $this->checkoutRules());
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        $products = Product::query()->whereIn('id', collect($data['items'] ?? [])->pluck('product_id'))->get(['id', 'seller_id'])->keyBy('id');
+        foreach ($data['items'] ?? [] as $index => $item) {
+            if (! isset($products[(int) $item['product_id']]) || ! in_array((int) $products[(int) $item['product_id']]->seller_id, $sellerIds, true)) {
+                throw ValidationException::withMessages(["items.{$index}" => ['This product is not operated by your store.']]);
+            }
+        }
+        $customer = ! empty($data['customer_id']) ? Customer::findOrFail($data['customer_id']) : null;
+        $request->attributes->set('order_actor', $seller);
+        $request->attributes->set('admin_guest', empty($data['customer_id']) || (bool) ($data['guest'] ?? false));
+        $request->setUserResolver(fn () => $customer);
+
+        return $this->store($request);
+    }
+
+    /** Edit an order only when every live parcel is operated by this store. */
+    public function updateSellerOrder(Request $request, Order $order): JsonResponse
+    {
+        /** @var Seller $seller */
+        $seller = $request->user();
+        abort_unless($seller instanceof Seller, 403);
+        $liveGroups = $order->storeGroups()->whereHas('items', fn ($items) => $items->where('fulfillment_status', '!=', 'cancelled'))->get();
+        abort_unless($liveGroups->isNotEmpty() && $liveGroups->every(fn (OrderStoreGroup $group) => (int) $group->seller_id === (int) $seller->id), 403);
+
+        if ($request->has('items')) {
+            abort_unless($liveGroups->count() === 1, 403);
+            return $this->updateSellerGroup($request, $order, $liveGroups->first());
+        }
+
+        $data = $request->validate([
+            'paid_amount' => ['sometimes', 'nullable', 'numeric', 'min:0'], 'payment_sender' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'payment_reference' => ['sometimes', 'nullable', 'string', 'max:60'], 'internal_note' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'notes' => ['sometimes', 'nullable', 'string'], 'shipping_name' => ['sometimes', 'string', 'max:255'],
+            'shipping_phone' => ['sometimes', 'string', 'max:32'], 'shipping_email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'shipping_address' => ['sometimes', 'string'], 'shipping_area' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'shipping_district' => ['sometimes', 'nullable', 'string', 'max:150'], 'is_guest' => ['sometimes', 'boolean'], 'manual_ship' => ['sometimes', 'boolean'],
+        ]);
+        $order->fill($data)->save();
+
+        return $this->showSeller($request, $order->fresh());
     }
 
     /**
@@ -808,7 +861,7 @@ class OrderController extends Controller
         /** @var Seller $seller */
         $seller = $request->user();
         abort_if($order->isHeldFromSeller(), 404);
-        if ((int) $item->order_id !== (int) $order->id || (int) $item->seller_id !== (int) $seller->id) {
+        if ((int) $item->order_id !== (int) $order->id || ! ((int) $item->seller_id === (int) $seller->id || (int) $item->storeGroup?->seller_id === (int) $seller->id)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -1059,7 +1112,7 @@ class OrderController extends Controller
             }
 
             $parcel = OrderStoreGroup::query()->lockForUpdate()->findOrFail($group->id);
-            $items = $parcel->items()->where('seller_id', $seller->id)->lockForUpdate()->get();
+            $items = $parcel->items()->lockForUpdate()->get();
             $this->cancelLines($items, $actor);
             $this->subOrders->refreshStatus($parcel->fresh());
 
@@ -1083,7 +1136,7 @@ class OrderController extends Controller
             'message' => 'Parcel cancelled.',
             'order' => $this->sellerView($order->load([
                 'customer:id,name,email,phone',
-                'items' => fn ($query) => $query->where('seller_id', $seller->id),
+                'items' => fn ($query) => $query->whereIn('seller_id', app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller)),
                 'storeGroups' => $this->sellerGroups($seller->id),
                 'shippingMethod',
             ])->toArray(), $seller->id),
@@ -1103,6 +1156,10 @@ class OrderController extends Controller
             'items' => ['required', 'array', 'min:1', 'max:50'],
             'items.*.product_id' => ['required', 'integer'],
             'items.*.variation_id' => ['nullable', 'integer'],
+            'items.*.bundle_id' => ['nullable', 'integer', 'exists:product_bundles,id'],
+            'items.*.bundle_items' => ['nullable', 'array', 'max:100'],
+            'items.*.bundle_items.*.variation_id' => ['nullable', 'integer', 'exists:product_variations,id'],
+            'items.*.bundle_items.*.quantity' => ['required_with:items.*.bundle_items', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:100'],
             'manual_discount_kind' => ['nullable', 'in:flat,percent'],
             'manual_discount_value' => ['nullable', 'numeric', 'min:0'],
@@ -1162,7 +1219,7 @@ class OrderController extends Controller
             'message' => 'Parcel updated.',
             'order' => $this->sellerView($updated->fresh()->load([
                 'customer:id,name,email,phone',
-                'items' => fn ($query) => $query->where('seller_id', $seller->id),
+                'items' => fn ($query) => $query->whereIn('seller_id', app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller)),
                 'storeGroups' => $this->sellerGroups($seller->id),
                 'shippingMethod',
             ])->toArray(), $seller->id),
@@ -1725,6 +1782,22 @@ class OrderController extends Controller
 
                 return $group;
             })->all());
+
+            // A store-created order can only contain the parcel it operates.
+            // Keep its manual discount on that parcel so payout allocation
+            // records it as seller-funded rather than a platform discount.
+            if ($actor instanceof Seller) {
+                $manualDiscount = $this->manualDiscountAmount(
+                    $subtotal,
+                    $data['manual_discount_kind'] ?? null,
+                    (float) ($data['manual_discount_value'] ?? 0),
+                );
+                $order->storeGroups()->where('seller_id', $actor->id)->update([
+                    'manual_discount_kind' => $manualDiscount > 0 ? ($data['manual_discount_kind'] ?? null) : null,
+                    'manual_discount_value' => $manualDiscount > 0 ? ($data['manual_discount_value'] ?? null) : null,
+                    'manual_discount' => $manualDiscount,
+                ]);
+            }
 
             $order->fill([
                 'coupon_id' => $coupon?->id,

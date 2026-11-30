@@ -26,10 +26,11 @@ class InventoryController extends Controller
     {
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
-        return response()->json($this->history($request, $seller->id));
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        return response()->json($this->history($request, $sellerIds));
     }
 
-    private function history(Request $request, ?int $sellerId, bool $allStores = false, ?string $storeFilter = null): LengthAwarePaginator
+    private function history(Request $request, int|array|null $sellerId, bool $allStores = false, ?string $storeFilter = null): LengthAwarePaginator
     {
         $filters = $request->validate([
             'product_id' => ['sometimes', 'integer', 'min:1'],
@@ -44,12 +45,12 @@ class InventoryController extends Controller
             ->whereHas('lot', function ($lots) use ($sellerId, $filters, $allStores, $storeFilter) {
                 $lots->where(function ($query) use ($sellerId, $filters, $allStores, $storeFilter) {
                     $query->whereHas('product', fn ($product) => $product
-                        ->when(!$allStores, fn ($q) => $q->where('seller_id', $sellerId))
+                        ->when(!$allStores, fn ($q) => is_array($sellerId) ? $q->whereIn('seller_id', $sellerId) : $q->where('seller_id', $sellerId))
                         ->when($allStores && $storeFilter === 'house', fn ($q) => $q->whereNull('seller_id'))
                         ->when($allStores && $storeFilter !== null && $storeFilter !== 'house', fn ($q) => $q->where('seller_id', $storeFilter))
                         ->when(isset($filters['product_id']), fn ($q) => $q->whereKey($filters['product_id'])))
                         ->orWhereHas('variation.product', fn ($product) => $product
-                            ->when(!$allStores, fn ($q) => $q->where('seller_id', $sellerId))
+                            ->when(!$allStores, fn ($q) => is_array($sellerId) ? $q->whereIn('seller_id', $sellerId) : $q->where('seller_id', $sellerId))
                             ->when($allStores && $storeFilter === 'house', fn ($q) => $q->whereNull('seller_id'))
                             ->when($allStores && $storeFilter !== null && $storeFilter !== 'house', fn ($q) => $q->where('seller_id', $storeFilter))
                             ->when(isset($filters['product_id']), fn ($q) => $q->whereKey($filters['product_id'])));
@@ -116,7 +117,8 @@ class InventoryController extends Controller
     {
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
-        return response()->json($this->rows(Product::query()->where('seller_id', $seller->id), $request));
+        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        return response()->json($this->rows(Product::query()->whereIn('seller_id', $sellerIds), $request));
     }
 
     private function rows($query, Request $request): array
