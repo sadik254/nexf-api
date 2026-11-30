@@ -266,7 +266,7 @@ class ProductController extends Controller
         if ($actor instanceof Seller) {
             unset($data['homepage_trending'], $data['homepage_new_arrival'], $data['homepage_featured'], $data['homepage_sort_order']);
         }
-        if ($actor instanceof Admin && $actor->role !== 'super_admin' && !empty($data['seller_id'])) abort(403, 'Only super admins can assign seller ownership.');
+        if ($actor instanceof Admin && !in_array($actor->role, ['admin', 'super_admin'], true) && array_key_exists('seller_id', $data)) abort(403, 'Only admins can assign product ownership.');
 
         $slug = $data['slug'] ?? $this->uniqueSlug($data['name']);
 
@@ -478,8 +478,8 @@ class ProductController extends Controller
             'clear_bundles' => ['sometimes', 'boolean'],
         ]);
 
-        if (array_key_exists('seller_id', $data) && (!$request->user() instanceof Admin || $request->user()->role !== 'super_admin')) {
-            abort(403, 'Only super admins can change product ownership.');
+        if (array_key_exists('seller_id', $data) && (!$request->user() instanceof Admin || !in_array($request->user()->role, ['admin', 'super_admin'], true))) {
+            abort(403, 'Only admins can change product ownership.');
         }
 
         $data = $this->normalizeSpecifications($data);

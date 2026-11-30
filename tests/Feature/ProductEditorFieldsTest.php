@@ -195,10 +195,12 @@ class ProductEditorFieldsTest extends TestCase
             ->assertCreated()->assertJsonPath('product.seller_id', $seller->id)->json('product.id');
         $this->assertNotNull($assignedId);
         $basic = Admin::create(['name' => 'Basic', 'email' => 'basic-editor@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
-        $this->withToken($basic->createToken('test', ['admin:basic'])->plainTextToken)->postJson('/api/admin/products', ['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Forbidden coat', 'product_type' => 'simple'])->assertForbidden();
+        $basicToken = $basic->createToken('test', ['admin:basic'])->plainTextToken;
+        $this->withToken($basicToken)->postJson('/api/admin/products', ['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Admin assigned coat', 'product_type' => 'simple'])
+            ->assertCreated()->assertJsonPath('product.seller_id', $seller->id);
         $houseProduct = Product::create(['category_id' => $category->id, 'name' => 'House coat', 'slug' => 'house-coat', 'product_type' => 'simple', 'status' => 'draft']);
         $this->withToken($token)->postJson("/api/admin/products/{$houseProduct->id}", ['seller_id' => $seller->id])->assertOk()->assertJsonPath('product.seller_id', $seller->id);
-        $this->withToken($basic->createToken('test', ['admin:basic'])->plainTextToken)->postJson("/api/admin/products/{$houseProduct->id}", ['seller_id' => null])->assertForbidden();
+        $this->withToken($basicToken)->postJson("/api/admin/products/{$houseProduct->id}", ['seller_id' => null])->assertOk()->assertJsonPath('product.seller_id', null);
 
         $this->withToken($token)->postJson("/api/admin/sellers/{$seller->id}/products/{$product->id}", [
             'thumbnail_media_id' => $asset->id,
