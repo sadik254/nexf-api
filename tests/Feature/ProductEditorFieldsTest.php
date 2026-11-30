@@ -70,6 +70,30 @@ class ProductEditorFieldsTest extends TestCase
             ->assertJsonPath('option_groups.0.size_kind', 'clothing');
     }
 
+    public function test_products_can_save_a_single_filter_color_without_color_variants(): void
+    {
+        $admin = Admin::create(['name' => 'Colour editor', 'email' => 'colour-editor@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $category = ProductCategory::create(['name' => 'Colour filters', 'slug' => 'colour-filters']);
+        $product = Product::create([
+            'category_id' => $category->id,
+            'name' => 'Navy polo',
+            'slug' => 'navy-polo',
+            'product_type' => 'variable',
+            'status' => 'active',
+            'color' => 'blue',
+            'option_groups' => [['key' => 'size', 'label' => 'Size', 'display_type' => 'button', 'values' => [['value' => 'M', 'label' => 'M']]]],
+        ]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+
+        $this->getJson('/api/store/products/navy-polo')->assertOk()->assertJsonPath('color', 'blue');
+        $this->withToken($token)->postJson("/api/admin/products/{$product->id}", ['audience' => 'men'])
+            ->assertOk()->assertJsonPath('product.color', 'blue');
+        $this->withToken($token)->postJson("/api/admin/products/{$product->id}", [
+            'color' => 'red',
+            'option_groups' => [['key' => 'color', 'label' => 'Color', 'display_type' => 'swatch', 'values' => [['value' => 'Navy', 'label' => 'Navy', 'swatch' => '#000080']]]],
+        ])->assertOk()->assertJsonPath('product.color', null);
+    }
+
     public function test_a_third_duplicate_category_or_product_name_gets_the_next_slug(): void
     {
         $admin = Admin::create(['name' => 'Slug editor', 'email' => 'slug-editor@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

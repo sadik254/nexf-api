@@ -401,6 +401,7 @@ class StoreProductController extends Controller
             'specification_tables' => $product->specification_tables ?? [],
             'product_type' => $product->product_type,
             'audience' => $product->audience,
+            'color' => $product->color,
             'status' => $product->status,
             'thumbnail' => $product->thumbnail,
             'gallery' => $product->gallery,
@@ -549,7 +550,7 @@ class StoreProductController extends Controller
             'gallery',
             'main_photos',
             'main_videos',
-            'compare_at_price', 'option_groups', 'size_chart_id', 'audience', 'videos', 'weight_kg',
+            'compare_at_price', 'option_groups', 'size_chart_id', 'audience', 'color', 'videos', 'weight_kg',
             'default_selling_price',
             'homepage_trending', 'homepage_new_arrival', 'homepage_featured', 'homepage_sort_order',
         ])->selectSub($this->productAvailableQtySubquery(), 'available_quantity');

@@ -234,6 +234,7 @@ class ProductController extends Controller
             'weight_kg' => ['nullable', 'numeric', 'min:0.1', 'max:999999'],
             'size_chart_id' => ['nullable', 'integer', 'exists:size_charts,id'],
             'audience' => ['nullable', Rule::in(['men', 'women', 'kids', 'unisex'])],
+            'color' => ['nullable', Rule::in(['black', 'white', 'gray', 'beige', 'blue', 'green', 'red', 'pink', 'brown', 'yellow', 'orange', 'purple', 'multi'])],
             'homepage_trending' => ['nullable', 'boolean'],
             'homepage_new_arrival' => ['nullable', 'boolean'],
             'homepage_featured' => ['nullable', 'boolean'],
@@ -259,6 +260,7 @@ class ProductController extends Controller
             throw ValidationException::withMessages(['initial_buying_price' => ['Initial quantity is required when setting an opening buying price.']]);
         }
         if (array_key_exists('option_groups', $data)) $this->validateOptionGroups($data['option_groups'] ?? []);
+        if ($this->hasColorOptionGroup($data['option_groups'] ?? [])) $data['color'] = null;
         if (array_key_exists('description', $data)) $data['description'] = app(ProductHtmlSanitizer::class)->clean($data['description']);
 
         if ($actor instanceof Seller) {
@@ -332,6 +334,7 @@ class ProductController extends Controller
                 'weight_kg' => $data['weight_kg'] ?? 0.5,
                 'size_chart_id' => $data['size_chart_id'] ?? null,
                 'audience' => $data['audience'] ?? null,
+                'color' => $data['color'] ?? null,
                 'homepage_trending' => (bool) ($data['homepage_trending'] ?? false),
                 'homepage_new_arrival' => (bool) ($data['homepage_new_arrival'] ?? false),
                 'homepage_featured' => (bool) ($data['homepage_featured'] ?? false),
@@ -457,6 +460,7 @@ class ProductController extends Controller
             'weight_kg' => ['sometimes', 'nullable', 'numeric', 'min:0.1', 'max:999999'],
             'size_chart_id' => ['sometimes', 'nullable', 'integer', 'exists:size_charts,id'],
             'audience' => ['sometimes', 'nullable', Rule::in(['men', 'women', 'kids', 'unisex'])],
+            'color' => ['sometimes', 'nullable', Rule::in(['black', 'white', 'gray', 'beige', 'blue', 'green', 'red', 'pink', 'brown', 'yellow', 'orange', 'purple', 'multi'])],
             'homepage_trending' => ['sometimes', 'boolean'],
             'homepage_new_arrival' => ['sometimes', 'boolean'],
             'homepage_featured' => ['sometimes', 'boolean'],
@@ -480,6 +484,7 @@ class ProductController extends Controller
 
         $data = $this->normalizeSpecifications($data);
         if (array_key_exists('option_groups', $data)) $this->validateOptionGroups($data['option_groups'] ?? []);
+        if ($this->hasColorOptionGroup($data['option_groups'] ?? $product->option_groups ?? [])) $data['color'] = null;
         if (array_key_exists('description', $data)) $data['description'] = app(ProductHtmlSanitizer::class)->clean($data['description']);
         if (($data['product_type'] ?? null) === 'simple' && $product->product_type === 'variable' && $product->variations()->where('is_active', true)->exists()) {
             throw ValidationException::withMessages(['product_type' => ['Deactivate active variations before removing all product options.']]);
@@ -590,6 +595,7 @@ class ProductController extends Controller
             'weight_kg' => array_key_exists('weight_kg', $data) ? $data['weight_kg'] : $product->weight_kg,
             'size_chart_id' => array_key_exists('size_chart_id', $data) ? $data['size_chart_id'] : $product->size_chart_id,
             'audience' => array_key_exists('audience', $data) ? $data['audience'] : $product->audience,
+            'color' => array_key_exists('color', $data) ? $data['color'] : $product->color,
             'homepage_trending' => $data['homepage_trending'] ?? $product->homepage_trending,
             'homepage_new_arrival' => $data['homepage_new_arrival'] ?? $product->homepage_new_arrival,
             'homepage_featured' => $data['homepage_featured'] ?? $product->homepage_featured,
@@ -926,5 +932,14 @@ class ProductController extends Controller
                 $values[] = $name;
             }
         }
+    }
+
+    /** A product with genuine colour variants filters by those variants, not a single product colour. */
+    private function hasColorOptionGroup(array $groups): bool
+    {
+        return collect($groups)->contains(function (array $group): bool {
+            return strtolower(trim((string) ($group['key'] ?? ''))) === 'color'
+                || strtolower(trim((string) ($group['label'] ?? ''))) === 'color';
+        });
     }
 }
