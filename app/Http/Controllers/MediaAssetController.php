@@ -37,6 +37,9 @@ class MediaAssetController extends Controller
         if ($actor instanceof Admin && $request->query('owner_type') === 'admin') {
             $query->where('owner_type', 'admin');
         }
+        if ($actor instanceof Admin && $actor->isHouseStaff()) {
+            $query->whereHas('storeLibraries', fn ($libraries) => $libraries->where('library_key', 'house'));
+        }
         if ($request->filled('search')) {
             $term = substr((string) $request->query('search'), 0, 100);
             $query->where(fn ($q) => $q->where('file_name', 'like', "%{$term}%")->orWhere('alt_text', 'like', "%{$term}%"));
@@ -461,6 +464,7 @@ class MediaAssetController extends Controller
     {
         abort_if($asset->owner_type === 'customer', 404);
         abort_if($actor instanceof Seller && ! $asset->isInSellerLibrary($actor->id), 404);
+        abort_if($actor instanceof Admin && $actor->isHouseStaff() && ! $asset->storeLibraries()->where('library_key', 'house')->exists(), 404);
     }
 
     private function libraryRules(): array
@@ -481,6 +485,11 @@ class MediaAssetController extends Controller
             $sellerIds = [$actor->id];
             $includeHouse = false;
         } else {
+            if ($actor->isHouseStaff()) {
+                MediaAssetStoreLibrary::withTrashed()->where('media_asset_id', $asset->id)->forceDelete();
+                $asset->storeLibraries()->create(['seller_id' => null, 'library_key' => 'house']);
+                return;
+            }
             $sellerIds = $data['seller_ids'] ?? [];
             if (array_key_exists('seller_id', $data) && $data['seller_id'] !== null) {
                 $sellerIds[] = (int) $data['seller_id'];

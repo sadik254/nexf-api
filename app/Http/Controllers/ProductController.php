@@ -65,6 +65,7 @@ class ProductController extends Controller
         if (!$actor instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        abort_if($actor->isHouseStaff(), 404);
 
         $query = Product::query()
             ->with(['category', 'brand', 'tags', 'seller', 'variations', 'bundles.items', 'categoryPlacements.category.parent'])
@@ -107,6 +108,7 @@ class ProductController extends Controller
         if (!$actor instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        abort_if($actor->isHouseStaff(), 404);
 
         if ((int) $product->seller_id !== (int) $seller->id) {
             return response()->json(['message' => 'Product does not belong to seller.'], 422);
@@ -139,6 +141,7 @@ class ProductController extends Controller
     {
         $actor = $request->user();
         if (!$actor instanceof Admin) return response()->json(['message' => 'Forbidden.'], 403);
+        abort_if($actor->isHouseStaff(), 404);
         if ((int) $product->seller_id !== (int) $seller->id) return response()->json(['message' => 'Product does not belong to seller.'], 422);
         return $this->update($request, $product, true);
     }
@@ -147,6 +150,7 @@ class ProductController extends Controller
     {
         $actor = $request->user();
         if (!$actor instanceof Admin) return response()->json(['message' => 'Forbidden.'], 403);
+        abort_if($actor->isHouseStaff(), 404);
         if ((int) $product->seller_id !== (int) $seller->id) return response()->json(['message' => 'Product does not belong to seller.'], 422);
         if ($product->orderItems()->exists()) return response()->json(['message' => 'Products referenced by orders cannot be deleted. Mark inactive instead.'], 422);
         $product->delete();
@@ -651,12 +655,18 @@ class ProductController extends Controller
         if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
             abort(403, 'Forbidden.');
         }
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
+            abort(404);
+        }
     }
 
     private function authorizeProductWrite(Product $product, $actor): void
     {
         if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
             abort(403, 'Forbidden.');
+        }
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
+            abort(404);
         }
 
     }

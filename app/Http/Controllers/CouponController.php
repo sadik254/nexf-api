@@ -17,6 +17,13 @@ use Illuminate\Validation\Rule;
 
 class CouponController extends Controller
 {
+    private function authorizeHouseCoupon(mixed $actor, Coupon $coupon): void
+    {
+        if ($actor instanceof Admin && $actor->isHouseStaff()) {
+            abort_unless($coupon->seller_id === null, 404);
+        }
+    }
+
     public function index(Request $request): JsonResponse
     {
         if (!$this->canManageCoupons($request->user())) {
@@ -29,6 +36,7 @@ class CouponController extends Controller
 
         $filters = $request->validate(['status' => ['nullable', 'in:active,scheduled,expired,inactive']]);
         $query = Coupon::query()->latest();
+        if ($request->user() instanceof Admin && $request->user()->isHouseStaff()) $query->whereNull('seller_id');
         $now = now();
         switch ($filters['status'] ?? null) {
             case 'inactive': $query->where('is_active', false); break;
@@ -58,6 +66,7 @@ class CouponController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
+        $this->authorizeHouseCoupon($request->user(), $coupon);
         return response()->json($coupon->load('creator'));
     }
 
@@ -70,6 +79,9 @@ class CouponController extends Controller
         }
 
         $data = $this->validateCoupon($request);
+        if ($actor instanceof Admin && $actor->isHouseStaff() && !empty($data['seller_id'])) {
+            throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create discounts only for NEXF Lifestyle.']]);
+        }
         $sellerId = $data['seller_id'] ?? null;
         $houseOnly = $sellerId === null && (bool) ($data['house_only'] ?? false);
         // The editor intentionally sends AUTO as its placeholder for an
@@ -125,6 +137,7 @@ class CouponController extends Controller
         if (!$this->canManageCoupons($request->user())) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseCoupon($request->user(), $coupon);
 
         $data = $this->validateCoupon($request, false);
 
@@ -196,6 +209,7 @@ class CouponController extends Controller
         if (!$this->canManageCoupons($request->user())) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseCoupon($request->user(), $coupon);
 
         $coupon->delete();
 
@@ -396,6 +410,6 @@ class CouponController extends Controller
 
     private function canManageCoupons($actor): bool
     {
-        return $actor instanceof Admin && in_array($actor->role, ['super_admin', 'admin'], true);
+        return $actor instanceof Admin && in_array($actor->role, ['super_admin', 'admin', 'staff'], true);
     }
 }

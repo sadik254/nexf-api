@@ -18,7 +18,7 @@ class InventoryController extends Controller
     {
         abort_unless($request->user() instanceof Admin, 403);
         $filters = $request->validate(['scope' => ['sometimes', 'in:house,all'], 'seller_id' => ['sometimes', 'regex:/^(house|[1-9][0-9]*)$/']]);
-        $scope = $filters['scope'] ?? 'house';
+        $scope = $request->user()->isHouseStaff() ? 'house' : ($filters['scope'] ?? 'house');
         return response()->json($this->history($request, null, $scope === 'all', $filters['seller_id'] ?? null));
     }
 
@@ -105,7 +105,7 @@ class InventoryController extends Controller
             'scope' => ['sometimes', 'in:house,all'],
             'seller_id' => ['sometimes', 'regex:/^(house|[1-9][0-9]*)$/'],
         ]);
-        $scope = $filters['scope'] ?? 'all';
+        $scope = $request->user()->isHouseStaff() ? 'house' : ($filters['scope'] ?? 'all');
         $query = Product::query()
             ->when($scope !== 'all' || ($filters['seller_id'] ?? null) === 'house', fn ($q) => $q->whereNull('seller_id'))
             ->when(isset($filters['seller_id']) && $filters['seller_id'] !== 'house', fn ($q) => $q->where('seller_id', $filters['seller_id']));

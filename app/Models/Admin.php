@@ -47,6 +47,9 @@ class Admin extends Authenticatable
     {
         return $this->hasMany(Coupon::class, 'created_by_admin_id');
     }
-    public function rbacRole(): string { return $this->role; }
+    /** Admin-authenticated NEXF staff deliberately use seller-staff RBAC. */
+    public function rbacRole(): string { return $this->role === 'staff' ? 'seller_staff' : $this->role; }
+
+    public function isHouseStaff(): bool { return $this->role === 'staff'; }
 
 }

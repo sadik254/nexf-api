@@ -50,6 +50,14 @@ class OrderController extends Controller
         return fn ($query) => $query->where(fn ($q) => $q->where('seller_id', $sellerId)->orWhereHas('items', fn ($items) => $items->where('seller_id', $sellerId)));
     }
 
+    /** A house-staff login may operate only parcels shipped by NEXF itself. */
+    private function authorizeHouseStaffOrder(Admin $actor, Order $order): void
+    {
+        if ($actor->isHouseStaff()) {
+            abort_unless($order->storeGroups()->where('ships_by', 'nexf')->exists(), 404);
+        }
+    }
+
     public function indexCustomer(Request $request): JsonResponse
     {
         /** @var Customer $customer */
@@ -187,6 +195,7 @@ class OrderController extends Controller
         $query = Order::query()
             ->with(['customer', 'items', 'storeGroups'])
             ->latest();
+        if ($request->user()->isHouseStaff()) $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf'));
 
         return response()->json($this->paginateOrderList($query, $request));
     }
@@ -196,6 +205,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        if ($request->user()->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists()) abort(404);
 
         return response()->json($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']))));
     }
@@ -358,6 +368,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseStaffOrder($request->user(), $order);
         $confirmsPayment = $request->has('paid_amount') || $request->has('payment_sender') || $request->has('payment_reference');
         if ($confirmsPayment
             && ! $request->user()->hasPermission('payments.confirm')) {
@@ -469,6 +480,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseStaffOrder($request->user(), $order);
         $data = $request->validate(['status' => ['required', 'in:pending,confirmed,packed,shipped,delivered']]);
         $request->attributes->set('audit_permission', 'orders.manage');
         $actor = $request->user();
@@ -779,6 +791,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseStaffOrder($request->user(), $order);
 
         if (in_array($order->status, ['pending', 'confirmed'], true)) {
             $order = $this->cancelOrder($order, $request->user(), 'admin');
@@ -810,6 +823,7 @@ class OrderController extends Controller
         if ((int) $item->order_id !== (int) $order->id) {
             return response()->json(['message' => 'Order item does not belong to this order.'], 422);
         }
+        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') abort(404);
 
         return $this->fulfillItem($request, $order, $item);
     }
@@ -831,6 +845,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin || (int) $item->order_id !== (int) $order->id) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') abort(404);
         $result = DB::transaction(function () use ($order, $item, $request) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
             $lockedItem = OrderItem::query()->lockForUpdate()->findOrFail($item->id);
@@ -959,6 +974,7 @@ class OrderController extends Controller
         if (! $admin instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeHouseStaffOrder($admin, $order);
 
         $order = $this->cancelOrder($order, $admin, 'admin');
         $this->notifications->cancelled($order);
@@ -1173,6 +1189,7 @@ class OrderController extends Controller
         if ((int) $group->order_id !== (int) $order->id) {
             return response()->json(['message' => 'This parcel does not belong to this order.'], 422);
         }
+        if ($request->user()->isHouseStaff() && $group->ships_by !== 'nexf') abort(404);
 
         return $this->fulfill($request, $order, $group);
     }
@@ -1788,6 +1805,15 @@ class OrderController extends Controller
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'exchange_for' => ['nullable', 'integer', 'exists:return_requests,id'],
         ] + $this->checkoutRules());
+
+        if ($request->user()->isHouseStaff()) {
+            $productIds = collect($data['items'] ?? [])->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all();
+            $allowedSellerIds = DeliveryGroup::query()->where('includes_house', true)->whereNull('ships_from_seller_id')
+                ->get()->flatMap(fn (DeliveryGroup $group) => $group->seller_ids ?? [])->map(fn ($id) => (int) $id)->unique()->all();
+            if (Product::query()->whereIn('id', $productIds)->whereNotNull('seller_id')->whereNotIn('seller_id', $allowedSellerIds)->exists()) {
+                throw ValidationException::withMessages(['items' => ['NEXF staff can create orders only with NEXF products or products in NEXF shared delivery groups.']]);
+            }
+        }
 
         $customer = ! empty($data['customer_id']) ? Customer::findOrFail($data['customer_id']) : null;
         $request->attributes->set('order_actor', $request->user());

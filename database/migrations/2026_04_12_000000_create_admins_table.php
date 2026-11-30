@@ -16,7 +16,7 @@ return new class extends Migration
             $table->string('password');
             $table->text('address')->nullable();
             $table->string('image')->nullable();
-            $table->enum('role', ['super_admin', 'admin', 'moderator', 'editor'])->default('moderator');
+            $table->enum('role', ['super_admin', 'admin', 'staff', 'moderator', 'editor'])->default('moderator');
             $table->string('login_ip', 45)->nullable();
             $table->timestamp('last_login_at')->nullable();
             $table->boolean('is_active')->default(true);

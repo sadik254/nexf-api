@@ -204,6 +204,9 @@ class ProductLotController extends Controller
         if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
             abort(403, 'Forbidden.');
         }
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
+            abort(404);
+        }
 
     }
 

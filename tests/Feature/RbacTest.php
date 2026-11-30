@@ -60,4 +60,19 @@ class RbacTest extends TestCase
         $this->withToken($token)->getJson('/api/admin/homepage/category-cards')->assertOk();
         $this->withToken($token)->getJson('/api/admin/homepage/layout')->assertForbidden()->assertJsonPath('permission','homepage_layout.edit');
     }
+
+    public function test_house_staff_uses_seller_staff_permissions_and_cannot_reach_admin_settings(): void
+    {
+        $staff = Admin::create(['name' => 'NEXF Staff', 'email' => 'house-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
+        $token = $staff->createToken('test', ['admin'])->plainTextToken;
+
+        $this->assertSame('seller_staff', $staff->rbacRole());
+        $this->assertContains('orders.manage', $staff->permissions());
+        $this->assertNotContains('customers.view', $staff->permissions());
+        $this->withToken($token)->getJson('/api/admin/customers')->assertForbidden();
+        $this->withToken($token)->getJson('/api/admin/me')->assertOk()
+            ->assertJsonPath('role', 'staff')
+            ->assertJsonPath('store_id', null);
+        Cache::forget('rbac.seller_staff');
+    }
 }

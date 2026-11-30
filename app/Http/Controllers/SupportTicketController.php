@@ -83,6 +83,9 @@ class SupportTicketController extends Controller
         if ($actor instanceof Seller) {
             $query->where('seller_id', $actor->id);
         }
+        if ($actor instanceof Admin && $actor->isHouseStaff()) {
+            $query->whereNull('seller_id');
+        }
         if ($actor instanceof Reseller) {
             $query->where('reseller_id', $actor->id);
         }
@@ -176,6 +179,9 @@ class SupportTicketController extends Controller
         ]);
 
         $sellerId = $actor instanceof Seller ? $actor->id : ($data['seller_id'] ?? null);
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $sellerId !== null) {
+            throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create tickets only for NEXF Lifestyle.']]);
+        }
         $orderId = $data['order_id'] ?? null;
         if ($actor instanceof Seller && $orderId && ! Order::query()->whereKey($orderId)->whereHas('items', fn ($items) => $items->where('seller_id', $actor->id))->exists()) {
             throw ValidationException::withMessages(['order_id' => ['The selected order does not contain an item from your store.']]);
@@ -310,6 +316,9 @@ class SupportTicketController extends Controller
         }
         if ($actor instanceof Reseller) {
             abort_unless($ticket->reseller_id === $actor->id, 404);
+        }
+        if ($actor instanceof Admin && $actor->isHouseStaff()) {
+            abort_unless($ticket->seller_id === null, 404);
         }
     }
 }

@@ -20,6 +20,7 @@ class ProductCollectionController extends Controller
         $actor = $this->actor($request);
         $query = Product::query()->select(['id', 'seller_id', 'name', 'slug', 'thumbnail', 'status'])->orderBy('name');
         if ($actor instanceof Seller) $query->where('seller_id', $actor->id);
+        if ($actor instanceof Admin && $actor->isHouseStaff()) $query->whereNull('seller_id');
         elseif ($request->has('seller_id')) {
             $sellerId = $request->query('seller_id');
             $sellerId === 'platform' ? $query->whereNull('seller_id') : $query->where('seller_id', (int) $sellerId);
@@ -34,6 +35,7 @@ class ProductCollectionController extends Controller
         $perPage = max(1, min((int) $request->query('per_page', 25), 100));
         $query = ProductCollection::query()->with('seller:id,store_name')->withCount('products')->latest();
         if ($actor instanceof Seller) $query->where('seller_id', $actor->id);
+        if ($actor instanceof Admin && $actor->isHouseStaff()) $query->whereNull('seller_id');
         if ($request->filled('search')) {
             $query->where('name', 'like', '%'.substr((string) $request->query('search'), 0, 100).'%');
         }
@@ -53,6 +55,7 @@ class ProductCollectionController extends Controller
         $actor = $this->actor($request);
         $this->authorizeWrite($actor);
         $data = $this->validateInput($request, $actor);
+        if ($actor instanceof Admin && $actor->isHouseStaff() && !empty($data['seller_id'])) throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create collections only for NEXF Lifestyle.']]);
         $collection = DB::transaction(function () use ($actor, $data) {
             $sellerId = $actor instanceof Seller ? $actor->id : ($data['seller_id'] ?? null);
             $collection = ProductCollection::create([
@@ -217,6 +220,7 @@ class ProductCollectionController extends Controller
     private function authorizeCollection(Admin|Seller $actor, ProductCollection $collection): void
     {
         abort_if($actor instanceof Seller && $collection->seller_id !== $actor->id, 404);
+        abort_if($actor instanceof Admin && $actor->isHouseStaff() && $collection->seller_id !== null, 404);
     }
 
     private function authorizeWrite(Admin|Seller $actor): void

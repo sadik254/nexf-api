@@ -25,7 +25,7 @@ class AdminController extends Controller
         $perPage = max(1, min($perPage, 100));
         $search = (string) $request->query('search', '');
 
-        $filters = $request->validate(['role' => ['nullable', 'in:super_admin,admin']]);
+        $filters = $request->validate(['role' => ['nullable', 'in:super_admin,admin,staff']]);
         $query = Admin::query()->when($filters['role'] ?? null, fn ($query, $role) => $query->where('role', $role))->latest();
 
         if ($search !== '') {
@@ -51,9 +51,9 @@ class AdminController extends Controller
         $role = $filters['role'] ?? null;
         $admins = DB::table('admins')->whereNull('deleted_at')
             ->when($role !== null && $role !== 'admin', fn ($q) => $q->whereRaw('1 = 0'))
-            ->whereIn('role', ['super_admin', 'admin'])
+            ->whereIn('role', ['super_admin', 'admin', 'staff'])
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
-            ->selectRaw("id as actor_id, 'admin' as actor_type, name, email, CASE WHEN role = 'super_admin' THEN 'superadmin' ELSE 'admin' END as role, CASE WHEN is_active = 1 THEN 'active' ELSE 'suspended' END as status, NULL as linked_to, created_at");
+            ->selectRaw("id as actor_id, 'admin' as actor_type, name, email, CASE WHEN role = 'super_admin' THEN 'superadmin' WHEN role = 'staff' THEN 'staff' ELSE 'admin' END as role, CASE WHEN is_active = 1 THEN 'active' ELSE 'suspended' END as status, NULL as linked_to, created_at");
         $sellers = DB::table('sellers')->whereNull('roster_archived_at')
             ->when($role !== null && $role !== 'seller', fn ($q) => $q->whereRaw('1 = 0'))
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('seller_name', 'like', "%{$search}%")->orWhere('store_name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
@@ -136,7 +136,7 @@ class AdminController extends Controller
             'phone' => ['nullable', 'string', 'max:32'],
             'address' => ['nullable', 'string'],
             'image' => ['nullable', 'file', 'image', 'max:5120'],
-            'role' => ['nullable', 'in:admin'],
+            'role' => ['nullable', 'in:admin,staff'],
         ]);
 
         if (Admin::where('email', $data['email'])->exists()) {
@@ -162,7 +162,7 @@ class AdminController extends Controller
             'password' => $initialPassword,
             'address' => $data['address'] ?? null,
             'image' => $imageUrl,
-            'role' => 'admin',
+            'role' => $data['role'] ?? 'admin',
         ]);
 
         $code = $this->passwordResets->issue($admin, 'admin');
@@ -211,7 +211,7 @@ class AdminController extends Controller
             'image' => ['sometimes', 'file', 'image', 'max:5120'],
             'image_media_id' => ['sometimes', 'nullable', 'integer', 'exists:media_assets,id'],
             'image_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
-            'role' => ['sometimes', 'in:admin,super_admin'],
+            'role' => ['sometimes', 'in:admin,super_admin,staff'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 

@@ -26,7 +26,8 @@ class ConsoleController extends Controller
         abort_unless($actor instanceof Admin || $actor instanceof Seller, 403);
         $permissionActor = $request->attributes->get('seller_staff') ?? $actor;
         $sellerId = $actor instanceof Seller ? $actor->id : null;
-        $scope = fn ($query) => $query->when($sellerId !== null, fn ($q) => $q->where('seller_id', $sellerId));
+        $houseStaff = $actor instanceof Admin && $actor->isHouseStaff();
+        $scope = fn ($query) => $query->when($sellerId !== null, fn ($q) => $q->where('seller_id', $sellerId))->when($houseStaff, fn ($q) => $q->whereNull('seller_id'));
         $support = $scope(SupportTicket::query())->where('status', 'open')->count();
         $supportUnread = $scope(SupportTicket::query())->where('status', 'open')
             ->whereHas('messages', fn ($messages) => $messages->where('author_type', 'customer')
@@ -35,6 +36,7 @@ class ConsoleController extends Controller
         $orders = $permissionActor->hasPermission('orders.view') || $permissionActor->hasPermission('orders.manage')
             ? Order::query()->where('status', 'pending')
                 ->when($sellerId !== null, fn ($query) => $query->visibleToSeller()->whereHas('items', fn ($items) => $items->where('seller_id', $sellerId)))
+                ->when($houseStaff, fn ($query) => $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf')))
                 ->count()
             : 0;
         $returns = $actor instanceof Admin && !in_array($actor->role, ['super_admin', 'admin'], true)

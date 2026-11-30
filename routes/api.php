@@ -239,6 +239,7 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/{notification}/read', fn (Request $request, ConsoleNotification $notification) => app(ConsoleNotificationController::class)->read($request, 'admin', $notification));
     // Temporarily disable admin creation endpoint to prevent accidental creation of multiple admins during testing
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/create', [AdminController::class, 'store']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/admins', [AdminController::class, 'store']);
     Route::middleware('sanctum.type:admin')->get('/me', function (Request $request) {
         $admin = $request->user();
         $admin->setAttribute('store_id', null)->setAttribute('permissions', $admin->permissions());
