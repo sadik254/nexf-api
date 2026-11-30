@@ -296,6 +296,20 @@ class SubOrderTest extends TestCase
             ->assertJsonCount(2, 'items');
     }
 
+    public function test_order_lines_use_the_products_current_slug_after_a_rename(): void
+    {
+        [$customer, $product] = $this->fixtures();
+        $order = $this->place($customer, [[$product, 1]])->assertCreated()->json('order');
+        $product->update(['slug' => 'house-shirt-renamed']);
+
+        $token = $customer->createToken('t', ['customer:basic'])->plainTextToken;
+        $this->withToken($token)->getJson("/api/customers/orders/{$order['id']}")
+            ->assertOk()
+            ->assertJsonPath('items.0.product_slug', 'house-shirt-renamed');
+
+        $this->assertSame('house-shirt', OrderItem::findOrFail($order['items'][0]['id'])->getRawOriginal('product_slug'));
+    }
+
     public function test_returns_route_to_the_shipping_store_and_can_be_escalated(): void
     {
         [$customer, , $sellerProduct, $seller, $admin] = $this->fixtures();

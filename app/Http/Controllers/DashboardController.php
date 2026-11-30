@@ -229,8 +229,9 @@ class DashboardController extends Controller
     private function topProducts(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
         return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
-            ->selectRaw('product_id, product_name, product_slug, product_thumbnail, sum(quantity) as units_sold, sum(line_subtotal) as revenue')
-            ->groupBy('product_id', 'product_name', 'product_slug', 'product_thumbnail')->orderByDesc('units_sold')->limit(5)->get()->map(fn ($row) => [
+            ->leftJoin('products', 'products.id', '=', 'order_items.product_id')
+            ->selectRaw('order_items.product_id, order_items.product_name, COALESCE(products.slug, order_items.product_slug) as product_slug, order_items.product_thumbnail, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
+            ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_slug', 'products.slug', 'order_items.product_thumbnail')->orderByDesc('units_sold')->limit(5)->get()->map(fn ($row) => [
                 'product_id' => $row->product_id, 'name' => $row->product_name, 'slug' => $row->product_slug,
                 'thumbnail' => $row->product_thumbnail, 'units_sold' => (int) $row->units_sold, 'revenue' => (float) $row->revenue,
             ])->all();

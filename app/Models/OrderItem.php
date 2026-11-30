@@ -8,6 +8,15 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class OrderItem extends Model
 {
+    /**
+     * Order rows preserve the purchase-time handle, but links must follow a
+     * product rename. Keeping this relation eager-loaded avoids an N+1 query
+     * on order, return and review payloads.
+     *
+     * @var array<int, string>
+     */
+    protected $with = ['product:id,slug'];
+
     protected $fillable = [
         'order_id',
         'store_group_id',
@@ -104,6 +113,14 @@ class OrderItem extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    /** Use the live product handle, falling back to the order snapshot if gone. */
+    public function getProductSlugAttribute(?string $value): ?string
+    {
+        return $this->relationLoaded('product')
+            ? ($this->product?->slug ?? $value)
+            : $value;
     }
 
     public function variation(): BelongsTo
