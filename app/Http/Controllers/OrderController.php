@@ -854,7 +854,10 @@ class OrderController extends Controller
                 'shipping_currency' => $shippingMethod->currency, 'shipping_name' => $data['shipping_name'], 'shipping_phone' => $data['shipping_phone'],
                 'shipping_email' => $data['shipping_email'] ?? $customer?->email, 'shipping_address' => $data['shipping_address'],
                 'shipping_area' => $data['shipping_area'] ?? null, 'shipping_district' => $data['shipping_district'] ?? null,
-                'notes' => $data['notes'] ?? null, 'internal_note' => $data['internal_note'] ?? null, 'paid_amount' => $data['paid_amount'] ?? null,
+                'notes' => $data['notes'] ?? null, 'internal_note' => $data['internal_note'] ?? null,
+                // A moderator cannot send payment fields. Do not turn that omission
+                // into an unpaid order while replacing its lines.
+                'paid_amount' => array_key_exists('paid_amount', $data) ? $data['paid_amount'] : $locked->paid_amount,
                 'coupon_id' => $coupon?->id ?? $keptCoupon?->coupon_id, 'coupon_code' => $coupon?->code ?? $keptCoupon?->coupon_code, 'manual_discount_kind' => $data['manual_discount_kind'] ?? null,
                 'manual_discount_value' => $data['manual_discount_value'] ?? null, 'subtotal' => $subtotal,
                 'discount_total' => $discount, 'shipping_charge' => $shippingTotal, 'total' => round($subtotal + $shippingTotal - $discount, 2),
