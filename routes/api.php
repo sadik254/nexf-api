@@ -489,7 +489,7 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/product-categories/{category}', [ProductCategoryController::class, 'update'])->middleware('perm:taxonomy.manage');
     Route::post('/product-categories/{category}/delete', [ProductCategoryController::class, 'destroy'])->middleware('perm:taxonomy.manage');
 
-    Route::get('/products', [ProductController::class, 'indexAdminStore'])->middleware('perm:products.edit');
+    Route::get('/products', [ProductController::class, 'indexAdminStore'])->middleware('perm:products.view');
     Route::post('/products', [ProductController::class, 'store'])->middleware('perm:products.edit');
     Route::get('/products/{product}', [ProductController::class, 'show'])->middleware('perm:products.view');
     Route::post('/products/{product}', [ProductController::class, 'update'])->middleware('perm:products.edit');

@@ -45,7 +45,10 @@ class ProductController extends Controller
 
         // The product list can show the whole marketplace. Other callers keep
         // the existing admin-store default unless they explicitly opt in.
-        if ($request->query('scope') === 'all' && $actor->role === 'super_admin') {
+        if ($actor->isHouseStaff()) {
+            $sellerIds = $this->houseDeliveryGroupSellerIds();
+            $query->where(fn ($products) => $products->whereNull('seller_id')->orWhereIn('seller_id', $sellerIds));
+        } elseif ($request->query('scope') === 'all' && $actor->role === 'super_admin') {
             if ($request->query('seller_id') === 'house') $query->whereNull('seller_id');
             elseif ($request->filled('seller_id')) $query->where('seller_id', (int) $request->query('seller_id'));
         } else {
@@ -669,9 +672,17 @@ class ProductController extends Controller
         if ($actor instanceof Seller && !app(\App\Services\SharedDeliveryAccessService::class)->canOperateProduct($actor, $product->seller_id)) {
             abort(403, 'Forbidden.');
         }
-        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null
+            && ! in_array((int) $product->seller_id, $this->houseDeliveryGroupSellerIds(), true)) {
             abort(404);
         }
+    }
+
+    /** Product access for NEXF staff and moderators includes NEXF shared groups. */
+    private function houseDeliveryGroupSellerIds(): array
+    {
+        return \App\Models\DeliveryGroup::query()->where('includes_house', true)->whereNull('ships_from_seller_id')
+            ->get()->flatMap(fn ($group) => $group->seller_ids ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     private function authorizeProductWrite(Product $product, $actor): void
