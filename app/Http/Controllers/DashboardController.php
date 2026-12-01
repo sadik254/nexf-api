@@ -9,6 +9,7 @@ use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\Seller;
+use App\Models\Store;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -248,12 +249,18 @@ class DashboardController extends Controller
 
     private function topSellers(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $total = (float) OrderItem::whereNotNull('seller_id')->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('line_subtotal');
-        return OrderItem::whereNotNull('seller_id')->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
+        $items = OrderItem::query()->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'));
+        $total = (float) (clone $items)->sum('line_subtotal');
+        $house = Store::primary();
+
+        return $items
             ->selectRaw('seller_id, sum(quantity) as units_sold, sum(line_subtotal) as revenue')->groupBy('seller_id')->orderByDesc('revenue')->limit(5)->with('seller:id,store_name,store_slug,store_logo')->get()->map(fn ($row) => [
-                'seller_id' => $row->seller_id, 'name' => $row->seller?->store_name, 'slug' => $row->seller?->store_slug, 'logo' => $row->seller?->store_logo,
+                'seller_id' => $row->seller_id, 'name' => $row->seller_id === null ? ($house?->name ?? config('app.name')) : $row->seller?->store_name,
+                'slug' => $row->seller_id === null ? 'admin' : $row->seller?->store_slug,
+                'logo' => $row->seller_id === null ? $house?->logo : $row->seller?->store_logo,
                 'units_sold' => (int) $row->units_sold, 'revenue' => (float) $row->revenue,
-                'product_count' => Product::where('seller_id', $row->seller_id)->count(), 'share' => $total ? round(((float) $row->revenue / $total) * 100, 1) : 0,
+                'product_count' => $row->seller_id === null ? Product::whereNull('seller_id')->count() : Product::where('seller_id', $row->seller_id)->count(),
+                'share' => $total ? round(((float) $row->revenue / $total) * 100, 1) : 0,
             ])->all();
     }
 

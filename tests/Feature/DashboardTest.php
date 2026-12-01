@@ -47,6 +47,10 @@ class DashboardTest extends TestCase
             ->assertJsonPath('stats.units_sold', 3)->assertJsonPath('top_products.0.name', 'Seller Product')
             ->assertJsonPath('sales_breakdown.gross_sales', 300)->assertJsonPath('sales_breakdown.shipping', 80)
             ->assertJsonPath('top_categories.0.name', 'Clothing')
+            ->assertJsonPath('top_sellers.0.seller_id', $seller->id)
+            ->assertJsonPath('top_sellers.0.share', 66.7)
+            ->assertJsonPath('top_sellers.1.seller_id', null)
+            ->assertJsonPath('top_sellers.1.share', 33.3)
             ->assertJsonFragment(['product_id' => $house->id, 'available_quantity' => 12]);
         $this->assertCount(8, $adminDashboard->json('sales_trend'));
 
