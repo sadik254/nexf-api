@@ -41,10 +41,31 @@
                 return $name && $val ? "{$name}: {$val}" : ($val ?? $name);
             }
             $group = $groups->get($key);
-            $label = collect($group['values'] ?? [])->firstWhere('value', (string) $value)['label'] ?? ucfirst((string) $value);
+            // Internal option values such as "vv-6" must never reach a
+            // customer. If the live option group cannot name one, omit it.
+            $label = collect($group['values'] ?? [])->firstWhere('value', (string) $value)['label']
+                ?? (preg_match('/^vv-\d+$/i', (string) $value) ? null : ucfirst((string) $value));
+            if (! $label) return null;
             if ($group) return "{$group['label']}: {$label}";
             return is_string($key) && !preg_match('/^vg-\d+$/i', $key) ? ucwords(str_replace('_', ' ', $key)).": {$label}" : $label;
         })->filter()->implode(' · ');
+    };
+    // Checkout snapshots the customer-facing wording. Prefer that immutable
+    // value over today's product options, which may have been edited since.
+    $savedVariant = function ($item) use ($variant) {
+        return collect($item->variation_labels ?? [])->map(function ($label) use ($item, $variant) {
+            $group = (string) ($label['group'] ?? '');
+            $value = (string) ($label['value'] ?? '');
+            if ($value === '' || preg_match('/^vv-\d+$/i', $value) && !preg_match('/^vg-\d+$/i', $group)) return null;
+            if (preg_match('/^vg-\d+$/i', $group)) {
+                return $variant((object) [
+                    'variation_attributes' => [$group => $value],
+                    'product' => $item->product,
+                ]) ?: null;
+            }
+
+            return $group !== '' ? "{$group}: {$value}" : $value;
+        })->filter()->unique()->implode(' · ');
     };
     // The saved address line already ends with the thana and district; drop that tail so they show once, on their own line.
     $locality = collect([$order->shipping_area, $order->shipping_district])->filter()->unique()->implode(', ');
@@ -125,7 +146,7 @@
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 4px;">
         @foreach ($items as $item)
-            @php $variantText = $comboVariant($item) ?: $variant($item); @endphp
+            @php $variantText = $comboVariant($item) ?: $savedVariant($item) ?: $variant($item); @endphp
             <tr>
                 <td style="padding:12px 0;border-bottom:1px solid #e4e4e7;vertical-align:top;width:100%;max-width:0;">
                     <div style="font-size:14px;line-height:20px;font-weight:600;color:#09090b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ $item->product_name }}</div>

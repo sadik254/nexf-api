@@ -9,6 +9,7 @@ use App\Models\ProductVariation;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Mail\OrderNotificationMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -56,5 +57,45 @@ class OrderVariationLabelsTest extends TestCase
         $migration->up();
 
         $this->assertSame([['group' => 'Color', 'value' => 'White', 'swatch' => '#fff']], $item->fresh()->variation_labels);
+    }
+
+    public function test_order_email_uses_saved_variant_labels_and_never_shows_raw_option_values(): void
+    {
+        $category = ProductCategory::create(['name' => 'Books', 'slug' => 'books']);
+        $product = Product::create([
+            'category_id' => $category->id,
+            'name' => 'Cloth book',
+            'slug' => 'cloth-book',
+            'product_type' => 'variable',
+            'status' => 'active',
+            'option_groups' => [[
+                'key' => 'vg-1',
+                'label' => 'Book',
+                'display_type' => 'button',
+                'values' => [['value' => 'vv-6', 'label' => 'Arabic Alphabet']],
+            ]],
+        ]);
+        $customer = Customer::create(['name' => 'Customer', 'email' => 'email-label@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'EMAIL-LABEL', 'customer_id' => $customer->id, 'status' => 'pending', 'payment_status' => 'unpaid', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Customer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        OrderItem::create([
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'product_name' => $product->name,
+            'product_slug' => $product->slug,
+            'quantity' => 1,
+            'unit_selling_price' => 100,
+            'unit_buying_price' => 50,
+            'line_subtotal' => 100,
+            'line_cost' => 50,
+            'line_profit' => 50,
+            'fulfillment_status' => 'pending',
+            'variation_attributes' => ['vg-1' => 'vv-6'],
+            'variation_labels' => [['group' => 'vg-1', 'value' => 'vv-6', 'swatch' => null]],
+        ]);
+
+        $html = (new OrderNotificationMail($order->fresh(), 'Order received', 'Thanks for your order.'))->render();
+
+        $this->assertStringContainsString('Book: Arabic Alphabet', $html);
+        $this->assertStringNotContainsString('Vv-6', $html);
     }
 }
