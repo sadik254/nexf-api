@@ -19,6 +19,7 @@ use App\Models\Seller;
 use App\Models\ShippingMethod;
 use App\Models\Store;
 use App\Services\CheckoutService;
+use App\Services\AuditLogService;
 use App\Services\CouponUsageLimitService;
 use App\Services\InventoryService;
 use App\Services\MarketingAttributionService;
@@ -58,6 +59,25 @@ class OrderController extends Controller
         }
     }
 
+    /** Moderators may take orders without receiving fulfilment permissions. */
+    private function authorizeOrderTaking(Admin $actor): void
+    {
+        abort_unless($actor->hasPermission('orders.manage') || $actor->hasPermission('orders.take'), 403, "You don't have access to this.");
+    }
+
+    private function guardModeratorOrderFields(Request $request, Admin $actor): void
+    {
+        if (! $actor->isModerator() || $actor->hasPermission('orders.manage')) return;
+
+        if ($request->hasAny(['status', 'packed', 'paid_amount', 'payment_sender', 'payment_reference', 'exchange_for'])) {
+            abort(403, 'Moderators cannot change order status or confirm payments.');
+        }
+        if ($request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])
+            && ! $actor->hasPermission('orders.special_discount')) {
+            abort(403, "You don't have access to this.");
+        }
+    }
+
     public function indexCustomer(Request $request): JsonResponse
     {
         /** @var Customer $customer */
@@ -83,6 +103,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeOrderTaking($request->user());
 
         $data = $request->validate([
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
@@ -421,7 +442,9 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        $this->authorizeOrderTaking($request->user());
         $this->authorizeHouseStaffOrder($request->user(), $order);
+        $this->guardModeratorOrderFields($request, $request->user());
         $confirmsPayment = $request->has('paid_amount') || $request->has('payment_sender') || $request->has('payment_reference');
         if ($confirmsPayment
             && ! $request->user()->hasPermission('payments.confirm')) {
@@ -533,6 +556,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        abort_if($request->user()->isModerator() && ! $request->user()->hasPermission('orders.manage'), 403, 'Moderators cannot change order status.');
         $this->authorizeHouseStaffOrder($request->user(), $order);
         $data = $request->validate(['status' => ['required', 'in:pending,confirmed,packed,shipped,delivered']]);
         $request->attributes->set('audit_permission', 'orders.manage');
@@ -695,6 +719,7 @@ class OrderController extends Controller
 
     private function replacePendingAdminOrder(Request $request, Order $order): JsonResponse
     {
+        if ($request->user() instanceof Admin) $this->guardModeratorOrderFields($request, $request->user());
         $data = $request->validate([
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'guest' => ['sometimes', 'boolean'],
@@ -835,6 +860,15 @@ class OrderController extends Controller
 
             return $locked->fresh()->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
         });
+
+        if ($request->user() instanceof Admin && $request->user()->isModerator()
+            && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
+            app(AuditLogService::class)->record($request, 'orders.special_discount', 'order.special_discount_updated', $updated, [
+                'manual_discount_kind' => $updated->manual_discount_kind,
+                'manual_discount_value' => $updated->manual_discount_value,
+            ]);
+            $request->attributes->set('rbac_audited', true);
+        }
 
         return response()->json(['message' => 'Order updated successfully.', 'order' => $updated]);
     }
@@ -1866,6 +1900,10 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+        /** @var Admin $adminActor */
+        $adminActor = $request->user();
+        $this->authorizeOrderTaking($adminActor);
+        $this->guardModeratorOrderFields($request, $adminActor);
         $data = $request->validate([
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'guest' => ['sometimes', 'boolean'],
@@ -1879,7 +1917,7 @@ class OrderController extends Controller
             'exchange_for' => ['nullable', 'integer', 'exists:return_requests,id'],
         ] + $this->checkoutRules());
 
-        if ($request->user()->isHouseStaff()) {
+        if ($adminActor->isHouseStaff()) {
             $productIds = collect($data['items'] ?? [])->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all();
             $allowedSellerIds = DeliveryGroup::query()->where('includes_house', true)->whereNull('ships_from_seller_id')
                 ->get()->flatMap(fn (DeliveryGroup $group) => $group->seller_ids ?? [])->map(fn ($id) => (int) $id)->unique()->all();
@@ -1889,7 +1927,7 @@ class OrderController extends Controller
         }
 
         $customer = ! empty($data['customer_id']) ? Customer::findOrFail($data['customer_id']) : null;
-        $request->attributes->set('order_actor', $request->user());
+        $request->attributes->set('order_actor', $adminActor);
         $request->attributes->set('admin_guest', empty($data['customer_id']) || (bool) ($data['guest'] ?? false));
         $request->setUserResolver(fn () => $customer);
         $response = $this->store($request);
@@ -1898,6 +1936,16 @@ class OrderController extends Controller
             $payload['order']['is_guest'] = empty($data['customer_id']) || ($data['guest'] ?? false);
             Order::whereKey($payload['order']['id'])->update(['is_guest' => $payload['order']['is_guest']]);
             $response->setData($payload);
+            if ($adminActor->isModerator() && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
+                $order = Order::find($payload['order']['id']);
+                if ($order) {
+                    app(AuditLogService::class)->record($request, 'orders.special_discount', 'order.special_discount_created', $order, [
+                        'manual_discount_kind' => $order->manual_discount_kind,
+                        'manual_discount_value' => $order->manual_discount_value,
+                    ]);
+                    $request->attributes->set('rbac_audited', true);
+                }
+            }
         }
 
         return $response;

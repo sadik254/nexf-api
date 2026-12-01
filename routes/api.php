@@ -284,8 +284,8 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:discounts.manage'])->post('/coupons/{coupon}/delete', [CouponController::class, 'destroy']);
 
     Route::middleware(['sanctum.type:admin', 'perm:orders.view'])->get('/orders', [OrderController::class, 'indexAdmin']);
-    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/preview', [OrderController::class, 'previewAdmin']);
-    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders', [OrderController::class, 'storeAdmin']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage,orders.take'])->post('/orders/preview', [OrderController::class, 'previewAdmin']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage,orders.take'])->post('/orders', [OrderController::class, 'storeAdmin']);
     Route::middleware(['sanctum.type:admin', 'perm:payments.delete'])->post('/orders/{order}/payment/delete', [ManualPaymentController::class, 'clear']);
     Route::middleware(['sanctum.type:admin', 'perm:payments.confirm'])->post('/orders/{order}/payment/reject', [ManualPaymentController::class, 'reject']);
     Route::middleware(['sanctum.type:admin', 'perm:returns.manage'])->get('/returns', [OrderReturnController::class, 'index']);
@@ -294,8 +294,8 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:returns.manage'])->post('/return-requests/{returnRequest}', [ReturnRequestController::class, 'update']);
     Route::middleware(['sanctum.type:admin', 'perm:returns.manage'])->post('/return-requests/{returnRequest}/restock', [ReturnRequestController::class, 'restock']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/bulk-ship', [OrderController::class, 'bulkShipAdmin']);
-    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->get('/orders/{order}', [OrderController::class, 'showAdmin']);
-    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}', [OrderController::class, 'updateStatus']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.view'])->get('/orders/{order}', [OrderController::class, 'showAdmin']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage,orders.take'])->post('/orders/{order}', [OrderController::class, 'updateStatus']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/status', [OrderController::class, 'overrideStatus']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/items/{item}/fulfillment', [OrderController::class, 'fulfillAdminItem']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/groups/{group}/fulfillment', [OrderController::class, 'fulfillAdminGroup']);

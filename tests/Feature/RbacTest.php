@@ -42,12 +42,13 @@ class RbacTest extends TestCase
     {
         $super = Admin::create(['name' => 'Super', 'email' => 'rbac-super@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
         $token = $super->createToken('test', ['admin'])->plainTextToken;
-        $roles = collect(['admin', 'seller', 'seller_staff', 'reseller'])->map(fn ($id) => ['id' => $id, 'permissions' => ['admins.manage', 'products.delete', 'dashboard.view', 'support.reply', 'storefront.edit', 'site_info.edit', 'payment_methods.manage', 'shipping_methods.manage']])->all();
-        $this->withToken($token)->postJson('/api/admin/roles', ['roles' => $roles])->assertOk()->assertJsonPath('2.permissions.0', 'dashboard.view');
+        $roles = collect(['admin', 'seller_staff', 'moderator', 'seller', 'reseller'])->map(fn ($id) => ['id' => $id, 'permissions' => ['admins.manage', 'products.delete', 'dashboard.view', 'support.reply', 'storefront.edit', 'site_info.edit', 'payment_methods.manage', 'shipping_methods.manage', 'orders.take']])->all();
+        $this->withToken($token)->postJson('/api/admin/roles', ['roles' => $roles])->assertOk()->assertJsonPath('2.permissions.0', 'orders.take');
         $this->assertDatabaseHas('audit_logs', ['action' => 'roles.updated']);
         $this->assertContains('storefront.edit', RolePermission::where('role', 'admin')->value('permissions'));
         $this->assertNotContains('admins.manage', RolePermission::where('role', 'seller')->value('permissions'));
         $this->assertNotContains('products.delete', RolePermission::where('role', 'seller_staff')->value('permissions'));
+        $this->assertContains('orders.take', RolePermission::where('role', 'moderator')->value('permissions'));
     }
 
     public function test_admin_with_delegated_storefront_permission_cannot_open_homepage_layout(): void
@@ -74,5 +75,18 @@ class RbacTest extends TestCase
             ->assertJsonPath('role', 'staff')
             ->assertJsonPath('store_id', null);
         Cache::forget('rbac.seller_staff');
+    }
+
+    public function test_moderator_has_only_the_order_taking_defaults(): void
+    {
+        $moderator = Admin::create(['name' => 'Moderator', 'email' => 'moderator@example.test', 'password' => 'password123', 'role' => 'moderator', 'is_active' => true]);
+
+        $this->assertSame('moderator', $moderator->rbacRole());
+        $this->assertTrue($moderator->isHouseStaff());
+        $this->assertContains('orders.take', $moderator->permissions());
+        $this->assertContains('orders.special_discount', $moderator->permissions());
+        $this->assertNotContains('orders.manage', $moderator->permissions());
+        $this->assertNotContains('payments.confirm', $moderator->permissions());
+        Cache::forget('rbac.moderator');
     }
 }

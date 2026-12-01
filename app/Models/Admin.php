@@ -50,6 +50,9 @@ class Admin extends Authenticatable
     /** Admin-authenticated NEXF staff deliberately use seller-staff RBAC. */
     public function rbacRole(): string { return $this->role === 'staff' ? 'seller_staff' : $this->role; }
 
-    public function isHouseStaff(): bool { return $this->role === 'staff'; }
+    /** House staff and moderators are limited to NEXF and its shared parcels. */
+    public function isHouseStaff(): bool { return in_array($this->role, ['staff', 'moderator'], true); }
+
+    public function isModerator(): bool { return $this->role === 'moderator'; }
 
 }
