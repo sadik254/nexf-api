@@ -50,7 +50,9 @@ class StoreProductController extends Controller
 
     public function stores(): JsonResponse
     {
-        $sellers = Seller::where('status', 'approved')->where('is_active', true)->orderByDesc('is_featured')->orderBy('store_name')->get()
+        $sellers = Seller::where('status', 'approved')->where('is_active', true)
+            ->withCount(['products as products_count' => fn ($products) => $products->where('status', 'active')])
+            ->orderByDesc('is_featured')->orderBy('store_name')->get()
             ->map(fn ($seller) => $this->transformSellerStore($seller));
 
         return response()->json($sellers->prepend($this->transformHouseStore())->values());
@@ -61,7 +63,9 @@ class StoreProductController extends Controller
         if ($slug === 'admin') {
             return response()->json($this->transformHouseStore());
         }
-        $seller = Seller::where('store_slug', $slug)->where('status', 'approved')->where('is_active', true)->firstOrFail();
+        $seller = Seller::where('store_slug', $slug)->where('status', 'approved')->where('is_active', true)
+            ->withCount(['products as products_count' => fn ($products) => $products->where('status', 'active')])
+            ->firstOrFail();
 
         return response()->json($this->transformSellerStore($seller));
     }
@@ -76,6 +80,7 @@ class StoreProductController extends Controller
         return [
             'type' => 'admin', 'name' => $store?->name ?? config('app.name'), 'slug' => 'admin',
             'logo' => $store?->logo, 'image' => null, 'location' => $store?->store_address, 'joined_at' => $store?->created_at?->toDateString(),
+            'products_count' => Product::query()->whereNull('seller_id')->where('owner_unassigned', false)->where('status', 'active')->count(),
             'rating_summary' => [
                 'average' => $reviewCount ? round((float) (clone $reviews)->avg('rating'), 2) : null,
                 'review_count' => $reviewCount,
@@ -105,6 +110,7 @@ class StoreProductController extends Controller
             'is_featured' => (bool) $seller->is_featured,
             'location' => $seller->city ? trim($seller->city.($seller->country ? ', '.$seller->country : '')) : null,
             'joined_at' => $seller->created_at?->toDateString(),
+            'products_count' => (int) ($seller->products_count ?? $seller->products()->where('status', 'active')->count()),
             'rating_summary' => ['average' => $count ? round((float) (clone $reviews)->avg('rating'), 2) : null, 'review_count' => $count,
                 'sold_count' => (int) $seller->orderItems()->where('fulfillment_status', 'delivered')->whereHas('order', fn ($orders) => $orders->whereIn('status', ['delivered', 'completed']))->sum('quantity')],
             'performance' => ['positive_rating_percentage' => $count ? round($positiveCount / $count * 100, 1) : null,

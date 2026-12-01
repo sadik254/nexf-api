@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ProductCategory;
 use App\Models\Seller;
 use App\Models\Admin;
+use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -21,11 +22,15 @@ class StorefrontPresentationTest extends TestCase
             'promo_image' => 'https://ucarecdn.com/123e4567-e89b-12d3-a456-426614174001/-/preview/',
             'promo_href' => '/collections/fashion', 'promo_title' => 'New season', 'promo_caption' => 'Made for every day',
         ]);
-        Seller::create([
+        $seller = Seller::create([
             'seller_name' => 'Featured owner', 'email' => 'featured@example.test',
             'store_name' => 'Featured Store', 'store_slug' => 'featured-store',
             'status' => 'approved', 'is_active' => true, 'is_featured' => true, 'password' => 'password123',
         ]);
+        Product::create(['category_id' => $category->id, 'name' => 'House active', 'slug' => 'house-active', 'product_type' => 'simple', 'status' => 'active']);
+        Product::create(['category_id' => $category->id, 'name' => 'House hidden', 'slug' => 'house-hidden', 'product_type' => 'simple', 'status' => 'active', 'owner_unassigned' => true]);
+        Product::create(['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Seller active', 'slug' => 'seller-active', 'product_type' => 'simple', 'status' => 'active']);
+        Product::create(['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Seller draft', 'slug' => 'seller-draft', 'product_type' => 'simple', 'status' => 'draft']);
 
         $categoryRow = collect($this->getJson('/api/store/categories')->assertOk()->json())
             ->firstWhere('id', $category->id);
@@ -39,7 +44,10 @@ class StorefrontPresentationTest extends TestCase
         $this->assertSame('Made for every day', $categoryRow['promo_caption']);
         $this->getJson('/api/store/stores')->assertOk()
             ->assertJsonPath('1.slug', 'featured-store')
-            ->assertJsonPath('1.is_featured', true);
+            ->assertJsonPath('1.is_featured', true)
+            ->assertJsonPath('0.products_count', 1)
+            ->assertJsonPath('1.products_count', 1);
+        $this->getJson('/api/store/stores/featured-store')->assertOk()->assertJsonPath('products_count', 1);
     }
 
     public function test_admin_can_clear_category_presentation_fields_with_null_without_changing_omitted_fields(): void
