@@ -110,7 +110,7 @@ class InventoryController extends Controller
         $query = Product::query()
             ->when($scope !== 'all' || ($filters['seller_id'] ?? null) === 'house', fn ($q) => $q->whereNull('seller_id'))
             ->when(isset($filters['seller_id']) && $filters['seller_id'] !== 'house', fn ($q) => $q->where('seller_id', $filters['seller_id']));
-        return response()->json($this->rows($query, $request));
+        return response()->json($this->redactCosts($this->rows($query, $request), $request));
     }
 
     public function indexSeller(Request $request): JsonResponse
@@ -118,7 +118,7 @@ class InventoryController extends Controller
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
         $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
-        return response()->json($this->rows(Product::query()->whereIn('seller_id', $sellerIds), $request));
+        return response()->json($this->redactCosts($this->rows(Product::query()->whereIn('seller_id', $sellerIds), $request), $request));
     }
 
     private function rows($query, Request $request): array
@@ -208,5 +208,17 @@ class InventoryController extends Controller
                     'untracked' => $counts['untracked'],
                 ], 'stock_counts' => $counts]);
             });
+    }
+
+    private function redactCosts(array $result, Request $request): array
+    {
+        if (! app(\App\Services\CostVisibilityService::class)->mustHide($request)) return $result;
+        foreach ($result['data'] ?? [] as &$row) {
+            unset($row['cost_value'], $row['has_cost']);
+            foreach ($row['lots'] ?? [] as &$lot) unset($lot['buying_price']);
+        }
+        unset($row);
+        unset($result['summary']['stock_value_at_cost'], $result['summary']['uncosted_skus']);
+        return $result;
     }
 }

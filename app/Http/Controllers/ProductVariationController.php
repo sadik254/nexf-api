@@ -33,6 +33,10 @@ class ProductVariationController extends Controller
         ]);
 
         $auditActor = $request->attributes->get('seller_staff') ?? $request->user();
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            foreach ($data['variants'] as &$row) $row['buying_price'] = (float) ($product->default_buying_price ?? 0);
+            unset($row);
+        }
         $saved = DB::transaction(function () use ($product, $data, $request, $auditActor) {
             $lockedProduct = Product::query()->lockForUpdate()->findOrFail($product->id);
             if ($lockedProduct->product_type !== 'variable' || empty($lockedProduct->option_groups)) {
@@ -128,7 +132,11 @@ class ProductVariationController extends Controller
 
         return response()->json([
             'message' => 'Variant matrix saved.',
-            'variations' => collect($saved)->map(fn (ProductVariation $variation) => $variation->loadSum('lots as available_quantity', 'quantity_remaining'))->values(),
+            'variations' => collect($saved)->map(function (ProductVariation $variation) use ($request) {
+                $variation->loadSum('lots as available_quantity', 'quantity_remaining');
+                if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) $variation->makeHidden(['default_buying_price', 'buying_price']);
+                return $variation;
+            })->values(),
         ]);
     }
 
@@ -136,7 +144,11 @@ class ProductVariationController extends Controller
     {
         $this->authorizeProduct($product, $request->user());
 
-        return response()->json($product->variations()->withSum('lots as available_quantity', 'quantity_remaining')->latest()->get());
+        $variations = $product->variations()->withSum('lots as available_quantity', 'quantity_remaining')->latest()->get();
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            $variations->each(fn (ProductVariation $variation) => $variation->makeHidden(['default_buying_price', 'buying_price']));
+        }
+        return response()->json($variations);
     }
 
     public function store(Product $product, Request $request): JsonResponse

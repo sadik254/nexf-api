@@ -27,9 +27,9 @@ class DashboardController extends Controller
         $seller = isset($data['seller_id']) ? Seller::findOrFail($data['seller_id']) : null;
         [$from, $to, $previousFrom, $previousTo] = $this->period($request);
         if (($data['store'] ?? null) === 'house') {
-            return response()->json($this->housePayload($from, $to, $previousFrom, $previousTo));
+            return response()->json($this->redactProfit($this->housePayload($from, $to, $previousFrom, $previousTo), $request));
         }
-        return response()->json($this->payload($seller, $from, $to, $previousFrom, $previousTo));
+        return response()->json($this->redactProfit($this->payload($seller, $from, $to, $previousFrom, $previousTo), $request));
     }
 
     public function seller(Request $request): JsonResponse
@@ -37,7 +37,7 @@ class DashboardController extends Controller
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
         [$from, $to, $previousFrom, $previousTo] = $this->period($request);
-        return response()->json($this->payload($seller, $from, $to, $previousFrom, $previousTo));
+        return response()->json($this->redactProfit($this->payload($seller, $from, $to, $previousFrom, $previousTo), $request));
     }
 
     private function period(Request $request): array
@@ -51,6 +51,15 @@ class DashboardController extends Controller
         abort_if($from->diffInDays($to) > 366, 422, 'Dashboard date range cannot exceed 367 days.');
         $days = $from->diffInDays($to) + 1;
         return [$from, $to, $from->subDays($days), $from->subDay()->endOfDay()];
+    }
+
+    private function redactProfit(array $payload, Request $request): array
+    {
+        if (! app(\App\Services\CostVisibilityService::class)->mustHide($request)) return $payload;
+        array_walk_recursive($payload, function (&$value, $key): void {
+            if ($key === 'profit') $value = null;
+        });
+        return $payload;
     }
 
     private function payload(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $previousFrom, CarbonImmutable $previousTo): array

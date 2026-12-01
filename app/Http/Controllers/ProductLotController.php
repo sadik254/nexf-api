@@ -47,7 +47,7 @@ class ProductLotController extends Controller
             return $locked;
         });
         if ((int) $data['quantity_change'] > 0) app(RestockAlertService::class)->notify($product->id, $lot->variation_id);
-        return response()->json(['message' => 'Stock adjusted.', 'lot' => $updated]);
+        return response()->json(['message' => 'Stock adjusted.', 'lot' => $this->redactLot($updated, $request)]);
     }
 
     public function setAvailable(Request $request): JsonResponse
@@ -137,6 +137,9 @@ class ProductLotController extends Controller
             'received_at' => ['nullable', 'date'],
             'expires_at' => ['nullable', 'date'],
         ]);
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            $data['buying_price'] = (float) ($product->default_buying_price ?? 0);
+        }
 
         $lot = DB::transaction(function () use ($product, $data, $request) {
             $created = ProductLot::create([
@@ -157,7 +160,7 @@ class ProductLotController extends Controller
 
         return response()->json([
             'message' => 'Lot added successfully.',
-            'lot' => $lot,
+            'lot' => $this->redactLot($lot, $request),
         ], 201);
     }
 
@@ -175,6 +178,9 @@ class ProductLotController extends Controller
             'received_at' => ['nullable', 'date'],
             'expires_at' => ['nullable', 'date'],
         ]);
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            $data['buying_price'] = (float) ($variation->default_buying_price ?? $product->default_buying_price ?? 0);
+        }
 
         $lot = DB::transaction(function () use ($product, $variation, $data, $request) {
             $created = ProductLot::create([
@@ -195,7 +201,7 @@ class ProductLotController extends Controller
 
         return response()->json([
             'message' => 'Lot added successfully.',
-            'lot' => $lot,
+            'lot' => $this->redactLot($lot, $request),
         ], 201);
     }
 
@@ -220,5 +226,11 @@ class ProductLotController extends Controller
             'actor_id' => $actor->id,
             'meta' => ['lot_number' => $lot->lot_number, 'actor_name' => $actor->name ?? $actor->seller_name ?? null],
         ]);
+    }
+
+    private function redactLot(ProductLot $lot, Request $request): ProductLot
+    {
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) $lot->makeHidden(['buying_price']);
+        return $lot;
     }
 }

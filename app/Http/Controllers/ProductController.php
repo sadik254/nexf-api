@@ -102,8 +102,7 @@ class ProductController extends Controller
     public function show(Product $product, Request $request): JsonResponse
     {
         $this->authorizeProductRead($product, $request->user());
-
-        return response()->json($this->productForEditor($product));
+        return response()->json($this->redactProductPayload($this->productForEditor($product), $request));
     }
 
     public function showSellerProductForAdmin(Seller $seller, Product $product, Request $request): JsonResponse
@@ -118,7 +117,7 @@ class ProductController extends Controller
             return response()->json(['message' => 'Product does not belong to seller.'], 422);
         }
 
-        return response()->json($this->productForEditor($product));
+        return response()->json($this->redactProductPayload($this->productForEditor($product), $request));
     }
 
     private function productForEditor(Product $product): array
@@ -256,6 +255,10 @@ class ProductController extends Controller
         ]);
 
         $data = $this->normalizeSpecifications($data);
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            unset($data['default_buying_price']);
+            if (isset($data['initial_quantity'])) $data['initial_buying_price'] = 0;
+        }
         if (($data['product_type'] ?? null) !== 'simple' && isset($data['initial_quantity'])) {
             throw ValidationException::withMessages(['initial_quantity' => ['Initial stock can only be supplied for a simple product.']]);
         }
@@ -486,6 +489,7 @@ class ProductController extends Controller
         }
 
         $data = $this->normalizeSpecifications($data);
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) unset($data['default_buying_price']);
         if (array_key_exists('option_groups', $data)) $this->validateOptionGroups($data['option_groups'] ?? []);
         if ($this->hasColorOptionGroup($data['option_groups'] ?? $product->option_groups ?? [])) $data['color'] = null;
         if (array_key_exists('description', $data)) $data['description'] = app(ProductHtmlSanitizer::class)->clean($data['description']);
@@ -612,7 +616,7 @@ class ProductController extends Controller
 
         return response()->json([
             'message' => 'Product updated successfully.',
-            'product' => $product->load(['brand', 'tags', 'bundles.items', 'categoryPlacements.category.parent']),
+            'product' => $this->redactProductPayload($product->load(['brand', 'tags', 'bundles.items', 'categoryPlacements.category.parent'])->toArray(), $request),
         ]);
     }
 
@@ -820,7 +824,21 @@ class ProductController extends Controller
             : (int) $product->variations->sum('stock')));
         $videoThumbnails = $this->videoThumbnailService->forProducts($page->getCollection());
         $page->getCollection()->each(fn (Product $product) => $product->setAttribute('video_thumbnails', $this->videoThumbnailsFor($product, $videoThumbnails)));
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            $page->getCollection()->each(function (Product $product): void {
+                app(\App\Services\CostVisibilityService::class)->hideProductCosts($product);
+                $product->makeHidden(['profit_total']);
+            });
+        }
         return array_merge($page->toArray(), ['status_counts' => $counts, 'stock_counts' => $stockCounts]);
+    }
+
+    private function redactProductPayload(array $product, Request $request): array
+    {
+        if (! app(\App\Services\CostVisibilityService::class)->mustHide($request)) return $product;
+        unset($product['default_buying_price'], $product['current_buying_price'], $product['profit_total']);
+        foreach ($product['variations'] ?? [] as $key => $variation) unset($product['variations'][$key]['default_buying_price'], $product['variations'][$key]['buying_price']);
+        return $product;
     }
 
     /** @param array<string, float> $videoThumbnails */

@@ -95,7 +95,7 @@ class OrderController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json($this->withLineStores($order->load(['items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon'])));
+        return response()->json($this->redactOrderCosts($this->withLineStores($order->load(['items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon'])), $request));
     }
 
     public function previewAdmin(Request $request): JsonResponse
@@ -228,7 +228,7 @@ class OrderController extends Controller
         }
         if ($request->user()->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists()) abort(404);
 
-        return response()->json($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']))));
+        return response()->json($this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']))), $request));
     }
 
     public function indexSellerOrdersForSuperAdmin(Request $request, Seller $seller): JsonResponse
@@ -295,12 +295,13 @@ class OrderController extends Controller
         abort_unless(! $order->isHeldFromSeller() && ($order->items()->where('seller_id', $seller->id)->exists() || $order->storeGroups()->where('seller_id', $seller->id)->exists()), 404);
         $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
 
-        $view = $this->sellerView($this->withLineStores($order->load([
+        $scopedOrder = $this->redactOrderCosts($this->withLineStores($order->load([
             'customer:id,name,email,phone',
             'items' => fn ($query) => $query->whereIn('seller_id', $sellerIds),
             'storeGroups' => $this->sellerGroups($seller->id),
             'shippingMethod',
-        ]))->toArray(), $seller->id);
+        ])), $request);
+        $view = $this->sellerView($scopedOrder->toArray(), $seller->id);
         $view['customer_history'] = $this->customerHistory($order);
 
         return response()->json($view);
@@ -403,6 +404,14 @@ class OrderController extends Controller
             $item->makeHidden('seller');
         }
 
+        return $order;
+    }
+
+    private function redactOrderCosts(Order $order, Request $request): Order
+    {
+        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
+            app(\App\Services\CostVisibilityService::class)->hideOrderCosts($order);
+        }
         return $order;
     }
 
@@ -2273,7 +2282,10 @@ class OrderController extends Controller
         $page = $query->paginate($filters['per_page'] ?? 25);
         $page->getCollection()->loadMissing('items.seller:id,store_name,store_slug');
         $houseStore = Store::primary();
-        $page->getCollection()->each(fn (Order $order) => $this->withLineStores($order, $houseStore));
+        $page->getCollection()->each(function (Order $order) use ($houseStore, $request): void {
+            $this->withLineStores($order, $houseStore);
+            $this->redactOrderCosts($order, $request);
+        });
         $result = $page->toArray();
         if ($sellerId !== null) {
             $result['data'] = array_map(fn (array $order) => $this->sellerView($order, $sellerId), $result['data'] ?? []);
