@@ -168,6 +168,7 @@ class ManualPaymentController extends Controller
     {
         $admin = $request->user();
         abort_unless($admin instanceof Admin, 403);
+        abort_if($admin->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists(), 404);
         abort_unless($order->status === 'pending'
             && in_array($order->payment_method_code, self::METHODS, true)
             && (filled($order->payment_reference) || filled($order->payment_sender))

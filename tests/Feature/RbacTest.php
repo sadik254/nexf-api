@@ -69,6 +69,8 @@ class RbacTest extends TestCase
 
         $this->assertSame('seller_staff', $staff->rbacRole());
         $this->assertContains('orders.manage', $staff->permissions());
+        $this->assertContains('payments.view', $staff->permissions());
+        $this->assertContains('payments.confirm', $staff->permissions());
         $this->assertNotContains('customers.view', $staff->permissions());
         $this->withToken($token)->getJson('/api/admin/customers')->assertForbidden();
         $this->withToken($token)->getJson('/api/admin/me')->assertOk()

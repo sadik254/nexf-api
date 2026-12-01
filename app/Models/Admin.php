@@ -14,7 +14,8 @@ use App\Models\Concerns\HasPermissions;
 class Admin extends Authenticatable
 {
     /** @use HasFactory<AdminFactory> */
-    use HasApiTokens, HasPermissions, HasFactory, Notifiable, SoftDeletes;
+    use HasApiTokens, HasPermissions { permissions as private inheritedPermissions; }
+    use HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'name',
@@ -49,6 +50,16 @@ class Admin extends Authenticatable
     }
     /** Admin-authenticated NEXF staff deliberately use seller-staff RBAC. */
     public function rbacRole(): string { return $this->role === 'staff' ? 'seller_staff' : $this->role; }
+
+    /** NEXF's internal staff, unlike seller staff, may verify NEXF payments. */
+    public function permissions(): array
+    {
+        $permissions = $this->inheritedPermissions();
+
+        return $this->role === 'staff'
+            ? array_values(array_unique([...$permissions, 'payments.view', 'payments.confirm']))
+            : $permissions;
+    }
 
     /** House staff and moderators are limited to NEXF and its shared parcels. */
     public function isHouseStaff(): bool { return in_array($this->role, ['staff', 'moderator'], true); }
