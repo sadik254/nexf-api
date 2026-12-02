@@ -346,8 +346,8 @@ Route::prefix('sellers')->group(function () {
 });
 
 Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
-    Route::middleware('perm:storefront.edit')->get('/house-store', [HouseStoreController::class, 'show']);
-    Route::middleware('perm:storefront.edit')->post('/house-store', [HouseStoreController::class, 'save']);
+    Route::middleware('perm:stores.manage')->get('/house-store', [HouseStoreController::class, 'show']);
+    Route::middleware('perm:stores.manage')->post('/house-store', [HouseStoreController::class, 'save']);
     Route::post('/sellers/{seller}/approve', [SellerController::class, 'approve'])->middleware('perm:stores.manage');
     Route::post('/sellers/{seller}/reject', [SellerController::class, 'reject'])->middleware('perm:stores.manage');
     Route::post('/sellers/{seller}/delete', [SellerController::class, 'archive'])->middleware('perm:stores.delete');
