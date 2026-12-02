@@ -899,8 +899,7 @@ class OrderController extends Controller
         if ($request->user() instanceof Admin && $request->user()->isModerator()
             && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
             app(AuditLogService::class)->record($request, 'orders.special_discount', 'order.special_discount_updated', $updated, [
-                'manual_discount_kind' => $updated->manual_discount_kind,
-                'manual_discount_value' => $updated->manual_discount_value,
+                ['label' => 'Special discount', 'from' => null, 'to' => '৳'.number_format((float) $updated->manual_discount_value, 2)],
             ]);
             $request->attributes->set('rbac_audited', true);
         }
