@@ -230,7 +230,7 @@ class OrderController extends Controller
         if (! $request->user() instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
-        if ($request->user()->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists()) abort(404);
+        $this->authorizeHouseStaffOrder($request->user(), $order);
 
         return response()->json($this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role']))), $request));
     }
