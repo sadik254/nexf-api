@@ -146,8 +146,10 @@ class ManualPaymentController extends Controller
         return response()->json($this->state($order->fresh()));
     }
 
-    public function clear(Order $order): JsonResponse
+    public function clear(Request $request, Order $order): JsonResponse
     {
+        $admin = $request->user();
+        abort_if($admin instanceof Admin && $admin->isModerator() && (int) $order->created_by_admin_id !== (int) $admin->id, 404);
         abort_unless(in_array($order->payment_method_code, self::METHODS, true), 422, 'This order is not paid by manual transfer.');
 
         $order->forceFill([
@@ -168,6 +170,7 @@ class ManualPaymentController extends Controller
     {
         $admin = $request->user();
         abort_unless($admin instanceof Admin, 403);
+        abort_if($admin->isModerator() && (int) $order->created_by_admin_id !== (int) $admin->id, 404);
         abort_if($admin->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists(), 404);
         abort_unless($order->status === 'pending'
             && in_array($order->payment_method_code, self::METHODS, true)

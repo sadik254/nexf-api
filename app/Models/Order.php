@@ -17,6 +17,7 @@ class Order extends Model
     protected $fillable = [
         'order_number',
         'customer_id',
+        'created_by_admin_id',
         'reseller_id',
         'payment_method_id',
         'shipping_method_id',
@@ -117,6 +118,7 @@ class Order extends Model
     {
         return $this->belongsTo(Customer::class);
     }
+    public function createdBy(): BelongsTo { return $this->belongsTo(Admin::class, 'created_by_admin_id'); }
     public function reseller(): BelongsTo { return $this->belongsTo(Reseller::class); }
 
     public function items(): HasMany

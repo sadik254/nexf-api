@@ -87,6 +87,7 @@ class RbacTest extends TestCase
         $this->assertTrue($moderator->isHouseStaff());
         $this->assertContains('orders.take', $moderator->permissions());
         $this->assertContains('orders.special_discount', $moderator->permissions());
+        $this->assertContains('orders.own_stats', $moderator->permissions());
         $this->assertNotContains('orders.manage', $moderator->permissions());
         $this->assertNotContains('payments.confirm', $moderator->permissions());
         Cache::forget('rbac.moderator');
