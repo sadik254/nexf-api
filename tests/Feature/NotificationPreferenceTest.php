@@ -26,7 +26,8 @@ class NotificationPreferenceTest extends TestCase
         $token = $admin->createToken('test', ['admin'])->plainTextToken;
 
         $this->withToken($token)->getJson('/api/admin/notification-preferences')->assertOk()
-            ->assertJsonPath('preferences.order_new.email', true)->assertJsonPath('preferences.order_new.bell', true);
+            ->assertJsonPath('preferences.order_new.email', true)->assertJsonPath('preferences.order_new.bell', true)
+            ->assertJsonPath('preferences.out_of_stock.email', false)->assertJsonPath('preferences.out_of_stock.bell', true);
         $this->withToken($token)->postJson('/api/admin/notification-preferences', [
             'preferences' => ['order_new' => ['bell' => false], 'support_new' => ['email' => true]],
         ])->assertOk()->assertJsonPath('preferences.order_new.bell', false)->assertJsonPath('preferences.order_new.email', true)

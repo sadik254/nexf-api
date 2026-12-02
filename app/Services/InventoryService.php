@@ -182,6 +182,7 @@ class InventoryService
 
             $remaining = $quantityRequested;
             $allocations = [];
+            $stockAlertMovementId = null;
             $totals = [
                 'quantity' => 0,
                 'cost' => 0.0,
@@ -201,12 +202,6 @@ class InventoryService
 
                 $lot->quantity_remaining = (int) $lot->quantity_remaining - $take;
                 $lot->save();
-                // A small fixed threshold keeps the console informed until a
-                // per-product reorder level is introduced.
-                if ((int) $lot->quantity_remaining <= 5) {
-                    $product = $lot->product_id ? Product::find($lot->product_id) : ProductVariation::find($lot->variation_id)?->product;
-                    if ($product) app(ConsoleNotificationService::class)->lowStock($product->seller_id, $product->name, (int) $lot->quantity_remaining, $lot->id);
-                }
 
                 $movementMeta = array_merge($meta, [
                     'unit_buying_price' => (string) $lot->buying_price,
@@ -214,7 +209,7 @@ class InventoryService
                     'actor_name' => $actor?->name ?? $actor?->seller_name ?? null,
                 ]);
 
-                ProductLotMovement::create([
+                $movement = ProductLotMovement::create([
                     'product_lot_id' => $lot->id,
                     'quantity_change' => -$take,
                     'reason' => $reason,
@@ -222,6 +217,7 @@ class InventoryService
                     'actor_id' => $actorId,
                     'meta' => $movementMeta,
                 ]);
+                $stockAlertMovementId = $movement->id;
 
                 $lineCost = round(((float) $lot->buying_price) * $take, 2);
                 $lineRevenue = round($sellingPrice * $take, 2);
@@ -248,12 +244,58 @@ class InventoryService
                 $remaining -= $take;
             }
 
+            // Alert against the stock subject as a whole, never one physical
+            // lot. A product may have several lots, and a variation has its
+            // own stock independently of the product's other variations.
+            $availableAfter = $available - $quantityRequested;
+            if ($availableAfter <= 5 && $stockAlertMovementId !== null) {
+                $this->notifyStockLevel($productId, $variationId, $availableAfter, $stockAlertMovementId);
+            }
+
             return [
                 'requested_quantity' => $quantityRequested,
                 'allocations' => $allocations,
                 'totals' => $totals,
             ];
         });
+    }
+
+    private function notifyStockLevel(?int $productId, ?int $variationId, int $available, int $movementId): void
+    {
+        $variation = $variationId ? ProductVariation::query()->with('product:id,seller_id,name,option_groups')->find($variationId) : null;
+        $product = $variation?->product ?? ($productId ? Product::query()->find($productId) : null);
+        if (! $product) return;
+
+        $name = $product->name;
+        $subject = "product:{$product->id}";
+        if ($variation) {
+            $labels = $this->variationLabels($product, $variation);
+            if ($labels !== '') $name .= " ({$labels})";
+            $subject = "variation:{$variation->id}";
+        }
+
+        // The movement makes each sell-out cycle distinct. Stock cannot reach
+        // the same level twice without a restock between sales, so this avoids
+        // duplicates for one sale while allowing a later restock and sell-out
+        // to create a fresh alert.
+        $source = "stock:{$subject}:{$available}:{$movementId}";
+        $notifications = app(ConsoleNotificationService::class);
+        if ($available === 0) {
+            $notifications->outOfStock($product->seller_id, $name, $source);
+            return;
+        }
+        $notifications->lowStock($product->seller_id, $name, $available, $source);
+    }
+
+    private function variationLabels(Product $product, ProductVariation $variation): string
+    {
+        $groups = collect($product->option_groups ?? [])->keyBy(fn (array $group) => (string) ($group['key'] ?? ''));
+
+        return collect($variation->attributes ?? [])->map(function ($value, $key) use ($groups): ?string {
+            $group = $groups->get((string) $key);
+            $label = collect($group['values'] ?? [])->firstWhere('value', (string) $value)['label'] ?? (string) $value;
+            return $label !== '' ? $label : null;
+        })->filter()->implode(' / ');
     }
 
     private function previewLots(?int $productId, ?int $variationId, int $quantityRequested, float $sellingPrice, bool $allowShortfall = false): array

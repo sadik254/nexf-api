@@ -111,12 +111,20 @@ class ConsoleNotificationService
         if ($sellerId) $this->seller($sellerId, $type, $title, 'A moderation action is waiting.', ['url' => $url], "{$type}:{$title}");
     }
 
-    public function lowStock(?int $sellerId, string $name, int $available, int $lotId): void
+    public function lowStock(?int $sellerId, string $name, int $available, string $source): void
     {
         $title = 'Low stock: '.$name;
         $data = ['url' => '/dashboard/inventory', 'available_quantity' => $available];
-        $this->admins('restock_low', $title, "{$available} left in stock.", $data, "low-stock:{$lotId}:{$available}");
-        if ($sellerId) $this->seller($sellerId, 'restock_low', $title, "{$available} left in stock.", $data, "low-stock:{$lotId}:{$available}");
+        $this->admins('restock_low', $title, "{$available} left in stock.", $data, $source);
+        if ($sellerId) $this->seller($sellerId, 'restock_low', $title, "{$available} left in stock.", $data, $source);
+    }
+
+    public function outOfStock(?int $sellerId, string $name, string $source): void
+    {
+        $title = 'Out of stock: '.$name;
+        $data = ['url' => '/dashboard/inventory', 'available_quantity' => 0];
+        $this->admins('out_of_stock', $title, 'No stock left.', $data, $source);
+        if ($sellerId) $this->seller($sellerId, 'out_of_stock', $title, 'No stock left.', $data, $source);
     }
 
     private function orderData(Order $order): array { return ['order_number' => $order->order_number, 'url' => '/dashboard/orders/'.$order->order_number]; }

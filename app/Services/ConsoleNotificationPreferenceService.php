@@ -19,6 +19,7 @@ class ConsoleNotificationPreferenceService
         'escalated' => ['types' => ['escalated'], 'permissions' => ['returns.manage', 'support.reply']],
         'review_pending' => ['types' => ['review_pending', 'question_pending'], 'permissions' => ['reviews.moderate', 'questions.moderate']],
         'restock_low' => ['types' => ['restock_low'], 'permissions' => ['inventory.adjust']],
+        'out_of_stock' => ['types' => ['out_of_stock'], 'permissions' => ['inventory.adjust']],
         'payout_requested' => ['types' => ['payout_requested', 'withdraw_requested'], 'permissions' => ['withdrawals.settle'], 'nexf' => true],
     ];
 
