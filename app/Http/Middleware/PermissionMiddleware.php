@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class PermissionMiddleware
 {
-    private const AUDITED_PERMISSIONS = ['payments.confirm', 'payments.delete', 'withdrawals.settle', 'staff.manage', 'admins.manage', 'stores.manage', 'stores.delete', 'orders.manage'];
+    private const AUDITED_PERMISSIONS = ['payments.confirm', 'payments.delete', 'withdrawals.settle', 'staff.manage', 'admins.manage', 'team.manage', 'stores.manage', 'stores.delete', 'orders.manage'];
 
     public function handle(Request $request, Closure $next, string ...$permissions): Response
     {

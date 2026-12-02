@@ -239,8 +239,8 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/clear', fn (Request $request) => app(ConsoleNotificationController::class)->clear($request, 'admin'));
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/{notification}/read', fn (Request $request, ConsoleNotification $notification) => app(ConsoleNotificationController::class)->read($request, 'admin', $notification));
     // Temporarily disable admin creation endpoint to prevent accidental creation of multiple admins during testing
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/create', [AdminController::class, 'store']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/admins', [AdminController::class, 'store']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/create', [AdminController::class, 'store']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins', [AdminController::class, 'store']);
     Route::middleware('sanctum.type:admin')->get('/me', function (Request $request) {
         $admin = $request->user();
         $admin->setAttribute('store_id', null)->setAttribute('permissions', $admin->permissions());
@@ -256,12 +256,12 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'throttle:auth-resend'])->post('/me/email/resend', [AdminController::class, 'resendEmailChangeCode']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->get('/roles', [RolePermissionController::class, 'index']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/roles', [RolePermissionController::class, 'save']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->get('/admins', [AdminController::class, 'index']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->get('/user-roster', [AdminController::class, 'userRoster']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->get('/admins/{admin}', [AdminController::class, 'show']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/admins/{admin}', [AdminController::class, 'updateAdmin']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/admins/{admin}/reset-password', [AdminController::class, 'sendPasswordReset']);
-    Route::middleware(['sanctum.type:admin', 'perm:admins.manage'])->post('/admins/{admin}/delete', [AdminController::class, 'destroy']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->get('/admins', [AdminController::class, 'index']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->get('/user-roster', [AdminController::class, 'userRoster']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->get('/admins/{admin}', [AdminController::class, 'show']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}', [AdminController::class, 'updateAdmin']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}/reset-password', [AdminController::class, 'sendPasswordReset']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}/delete', [AdminController::class, 'destroy']);
 
     Route::middleware(['sanctum.type:admin', 'perm:payment_methods.manage'])->post('/payment-methods', [PaymentMethodController::class, 'store']);
     Route::middleware(['sanctum.type:admin', 'perm:payment_methods.manage'])->post('/payment-methods/{paymentMethod}', [PaymentMethodController::class, 'update']);

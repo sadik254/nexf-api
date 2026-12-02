@@ -129,7 +129,7 @@ class AdminController extends Controller
     {
         /** @var Admin|null $actor */
         $actor = $request->user();
-        if (!$actor || $actor->role !== 'super_admin') {
+        if (! $this->canManageTeam($actor)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -198,8 +198,11 @@ class AdminController extends Controller
     {
         /** @var Admin|null $actor */
         $actor = $request->user();
-        if (!$actor || $actor->role !== 'super_admin') {
+        if (! $this->canManageTeam($actor)) {
             return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if ($this->isLimitedTeamManager($actor) && $admin->role === 'super_admin') {
+            return response()->json(['message' => 'Super admins can only be managed by a super admin.'], 403);
         }
 
         if ($actor->id === $admin->id && (array_key_exists('role', $request->all()) || $request->boolean('is_active') === false && $request->has('is_active'))) {
@@ -217,6 +220,10 @@ class AdminController extends Controller
             'role' => ['sometimes', 'in:admin,super_admin,staff,moderator'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
+
+        if ($this->isLimitedTeamManager($actor) && (($data['role'] ?? null) === 'super_admin')) {
+            return response()->json(['message' => 'Only a super admin can assign the super admin role.'], 403);
+        }
 
         if ($request->filled('email')) {
             $emailExists = Admin::where('email', $data['email'])
@@ -271,8 +278,11 @@ class AdminController extends Controller
     {
         /** @var Admin|null $actor */
         $actor = $request->user();
-        if (!$actor || $actor->role !== 'super_admin') {
+        if (! $this->canManageTeam($actor)) {
             return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if ($this->isLimitedTeamManager($actor) && $admin->role === 'super_admin') {
+            return response()->json(['message' => 'Super admins can only be managed by a super admin.'], 403);
         }
 
         if ($admin->id === $actor->id) {
@@ -291,7 +301,10 @@ class AdminController extends Controller
     {
         /** @var Admin|null $actor */
         $actor = $request->user();
-        if (! $actor || $actor->role !== 'super_admin') return response()->json(['message' => 'Forbidden.'], 403);
+        if (! $this->canManageTeam($actor)) return response()->json(['message' => 'Forbidden.'], 403);
+        if ($this->isLimitedTeamManager($actor) && $admin->role === 'super_admin') {
+            return response()->json(['message' => 'Super admins can only be managed by a super admin.'], 403);
+        }
         if (! $admin->is_active) return response()->json(['message' => 'Inactive admins cannot receive a reset link.'], 422);
         $code = $this->passwordResets->issue($admin, 'admin');
         Mail::to($admin->email)->send(new AdminPasswordResetMail($admin, $code));
@@ -301,6 +314,16 @@ class AdminController extends Controller
     private function activeSuperAdminCount(): int
     {
         return Admin::query()->where('role', 'super_admin')->where('is_active', true)->count();
+    }
+
+    private function canManageTeam(?Admin $actor): bool
+    {
+        return $actor !== null && ($actor->role === 'super_admin' || $actor->hasPermission('team.manage'));
+    }
+
+    private function isLimitedTeamManager(Admin $actor): bool
+    {
+        return $actor->role !== 'super_admin';
     }
 
     public function updateProfile(Request $request): JsonResponse
