@@ -6,6 +6,7 @@ use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\CatalogTermController;
 use App\Http\Controllers\ConsoleController;
 use App\Http\Controllers\ConsoleNotificationController;
+use App\Http\Controllers\ConsoleNotificationPreferenceController;
 use App\Http\Controllers\ContentReportController;
 use App\Http\Controllers\CouponController;
 use App\Http\Controllers\CustomerAccountController;
@@ -237,6 +238,8 @@ Route::prefix('admin')->group(function () {
     Route::post('/check-reset-code', PasswordResetCheckController::class)->defaults('accountType', 'admin')->middleware('throttle:auth-reset');
     Route::middleware('sanctum.type:admin')->post('/logout', [AdminController::class, 'logout']);
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->get('/notifications', fn (Request $request) => app(ConsoleNotificationController::class)->index($request, 'admin'));
+    Route::middleware('sanctum.type:admin')->get('/notification-preferences', fn (Request $request) => app(ConsoleNotificationPreferenceController::class)->show($request, 'admin'));
+    Route::middleware('sanctum.type:admin')->post('/notification-preferences', fn (Request $request) => app(ConsoleNotificationPreferenceController::class)->save($request, 'admin'));
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/read-all', fn (Request $request) => app(ConsoleNotificationController::class)->readAll($request, 'admin'));
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/clear', fn (Request $request) => app(ConsoleNotificationController::class)->clear($request, 'admin'));
     Route::middleware(['sanctum.type:admin', 'perm:dashboard.view'])->post('/notifications/{notification}/read', fn (Request $request, ConsoleNotification $notification) => app(ConsoleNotificationController::class)->read($request, 'admin', $notification));
@@ -522,6 +525,8 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::middleware('throttle:auth-verify')->post('/staff/me/email/verify-new', [SellerStaffController::class, 'emailVerifyNew']);
     Route::middleware('throttle:auth-resend')->post('/staff/me/email/resend', [SellerStaffController::class, 'emailResend']);
     Route::get('/notifications', fn (Request $request) => app(ConsoleNotificationController::class)->index($request, 'seller'))->middleware('perm:dashboard.view');
+    Route::get('/notification-preferences', fn (Request $request) => app(ConsoleNotificationPreferenceController::class)->show($request, 'seller'));
+    Route::post('/notification-preferences', fn (Request $request) => app(ConsoleNotificationPreferenceController::class)->save($request, 'seller'));
     Route::get('/fraud-guard', [FraudGuardController::class, 'sellerState'])->middleware('perm:fraud_guard.manage');
     Route::post('/fraud-guard/settings', [FraudGuardController::class, 'sellerSaveSettings'])->middleware('perm:fraud_guard.manage');
     Route::post('/fraud-guard/blocks', [FraudGuardController::class, 'sellerAddBlock'])->middleware('perm:fraud_guard.manage');

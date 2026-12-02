@@ -86,12 +86,15 @@ class ConsoleNotificationTest extends TestCase
         $bells = app(ConsoleNotificationService::class);
         $bells->orderCancelled($order);
         $bells->manualPayment($order);
-        foreach (['order_new', 'order_cancelled', 'payment_submitted'] as $type) {
+        foreach (['order_new', 'order_cancelled'] as $type) {
             $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $admin->id, 'type' => $type]);
             $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $owner->id, 'type' => $type]);
             $this->assertDatabaseMissing('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $otherModerator->id, 'type' => $type]);
             $this->assertDatabaseMissing('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $staff->id, 'type' => $type]);
         }
+        // Payment verification is intentionally unavailable to moderators.
+        $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $admin->id, 'type' => 'payment_submitted']);
+        $this->assertDatabaseMissing('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $owner->id, 'type' => 'payment_submitted']);
 
         $order->storeGroups()->update(['ships_by' => 'nexf']);
         app(ConsoleNotificationService::class)->orderPlaced($order->fresh());

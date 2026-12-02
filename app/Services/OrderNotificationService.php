@@ -5,6 +5,8 @@ use App\Mail\OrderNotificationMail;
 use App\Models\Admin;
 use App\Models\CustomerInSiteNotification;
 use App\Models\Order;
+use App\Models\Seller;
+use App\Models\SellerStaff;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -36,7 +38,12 @@ class OrderNotificationService
         $this->send($order, $subject, $message, $heading);
     }
     public function cancelled(Order $order): void { $this->notifyCustomer($order, 'order_cancelled', 'Order cancelled', 'Your order has been cancelled.'); $this->send($order, "Your order {$order->order_number} was cancelled", 'Your order has been cancelled.', 'Order cancelled'); if ($order->cancelled_by === 'customer') app(ConsoleNotificationService::class)->orderCancelled($order); }
-    public function manualPaymentReceived(Order $order): void { app(ConsoleNotificationService::class)->orderReleased($order); foreach ($order->items->pluck('seller')->filter()->unique('id') as $seller) $this->sendTo($seller->email, $order, "Payment received for order {$order->order_number}", 'The shopper payment was confirmed. You can now fulfil this order.', 'seller', $seller->id, 'Ready to fulfil'); }
+    public function manualPaymentReceived(Order $order): void {
+        app(ConsoleNotificationService::class)->orderReleased($order);
+        foreach ($order->items->pluck('seller')->filter()->unique('id') as $seller) {
+            $this->sendSellerOrderEmail($seller, $order, "Payment received for order {$order->order_number}", 'The shopper payment was confirmed. You can now fulfil this order.', 'Ready to fulfil');
+        }
+    }
     public function paymentRejected(Order $order): void { $this->notifyCustomer($order, 'payment_rejected', 'Payment rejected', 'We could not confirm your payment, so this order was cancelled.'); $this->send($order, "Payment issue with order {$order->order_number}", 'We could not confirm your payment, so this order was cancelled.', "We couldn't confirm your payment"); }
     private function notifyCustomer(Order $order, string $type, string $title, string $body): void
     {
@@ -47,10 +54,17 @@ class OrderNotificationService
         ]);
     }
     private function notifyOperations(Order $order, string $subject, string $message, ?string $heading = null): void {
-        if (! $order->isHeldFromSeller()) foreach ($order->items->pluck('seller')->filter()->unique('id') as $seller) $this->sendTo($seller->email, $order, $subject, $message, 'seller', $seller->id, $heading);
+        if (! $order->isHeldFromSeller()) foreach ($order->items->pluck('seller')->filter()->unique('id') as $seller) $this->sendSellerOrderEmail($seller, $order, $subject, $message, $heading);
         foreach (Admin::query()->where('is_active', true)->get() as $admin) {
-            if ($admin->canSeeOrder($order)) $this->sendTo($admin->email, $order, $subject, $message, 'admin', null, $heading);
+            if ($admin->canSeeOrder($order) && app(ConsoleNotificationPreferenceService::class)->emailEnabled($admin, 'order_new')) $this->sendTo($admin->email, $order, $subject, $message, 'admin', null, $heading);
         }
+    }
+    private function sendSellerOrderEmail(Seller $seller, Order $order, string $subject, string $message, ?string $heading): void {
+        $preferences = app(ConsoleNotificationPreferenceService::class);
+        if ($preferences->emailEnabled($seller, 'order_new')) $this->sendTo($seller->email, $order, $subject, $message, 'seller', $seller->id, $heading);
+        $seller->staff()->where('status', 'active')->get()->each(function (SellerStaff $staff) use ($preferences, $order, $subject, $message, $heading, $seller): void {
+            if ($preferences->emailEnabled($staff, 'order_new')) $this->sendTo($staff->email, $order, $subject, $message, 'seller', $seller->id, $heading);
+        });
     }
     private function send(Order $order, string $subject, string $message, ?string $heading = null): void { $email = $order->shipping_email ?: $order->customer?->email; if ($email) $this->sendTo($email, $order, $subject, $message, 'customer', null, $heading); }
     private function sendTo(string $email, Order $order, string $subject, string $message, string $audience = 'customer', ?int $sellerId = null, ?string $heading = null): void { try { Mail::to($email)->send(new OrderNotificationMail($order, $subject, $message, $audience, $sellerId, $heading)); } catch (\Throwable $e) { Log::warning('Order notification failed', ['order_id' => $order->id, 'email' => $email, 'error' => $e->getMessage()]); } }
