@@ -9,12 +9,12 @@
 @endphp
 
 @section('title', 'Welcome to NEXF')
-@section('preheader', 'Your NEXF admin account is ready. Create your password to sign in.')
+@section('preheader', 'Your NEXF '.$admin->roleLabel().' account is ready. Create your password to sign in.')
 @section('heading', 'Welcome to NEXF')
 
 @section('content')
     <p style="margin:0 0 16px;">Hello {{ $admin->name }},</p>
-    <p style="margin:0 0 16px;">An admin account has been created for you on NEXF with this email: <strong>{{ $admin->email }}</strong>.</p>
+    <p style="margin:0 0 16px;">{{ $admin->roleLabel() === 'admin' ? 'An' : 'A' }} {{ $admin->roleLabel() }} account has been created for you on NEXF with this email: <strong>{{ $admin->email }}</strong>.</p>
     <p style="margin:0 0 8px;">Create your password to get started:</p>
     @if ($url)
         @include('emails.partials.button', ['url' => $url, 'label' => 'Create password'])

@@ -14,7 +14,7 @@
 
 @section('content')
     <p style="margin:0 0 16px;">Hello {{ $admin->name }},</p>
-    <p style="margin:0 0 8px;">A super admin reset the password for your admin account ({{ $admin->email }}). Create a new password to sign in again:</p>
+    <p style="margin:0 0 8px;">A super admin reset the password for your {{ $admin->roleLabel() }} account ({{ $admin->email }}). Create a new password to sign in again:</p>
     @if ($url)
         @include('emails.partials.button', ['url' => $url, 'label' => 'Create new password'])
     @endif

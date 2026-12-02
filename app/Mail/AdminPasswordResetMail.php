@@ -17,7 +17,7 @@ class AdminPasswordResetMail extends Mailable
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Your NEXF admin password was reset');
+        return new Envelope(subject: 'Your NEXF '.$this->admin->roleLabel().' password was reset');
     }
 
     public function content(): Content

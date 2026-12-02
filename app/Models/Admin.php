@@ -66,4 +66,15 @@ class Admin extends Authenticatable
 
     public function isModerator(): bool { return $this->role === 'moderator'; }
 
+    /** The role label used in emails sent to console logins. */
+    public function roleLabel(): string
+    {
+        return match ($this->role) {
+            'super_admin' => 'super admin',
+            'moderator' => 'moderator',
+            'staff' => 'staff',
+            default => 'admin',
+        };
+    }
+
 }

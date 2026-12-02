@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\AdminPasswordResetMail;
+use App\Mail\AdminCreatedMail;
 use App\Mail\EmailChangedMail;
 use App\Mail\PasswordChangedMail;
 use App\Models\Admin;
@@ -34,5 +35,25 @@ class AccountSecurityMailTest extends TestCase
         $token = $super->createToken('test', ['admin'])->plainTextToken;
         $this->withToken($token)->postJson("/api/admin/admins/{$admin->id}/reset-password")->assertOk();
         Mail::assertSent(AdminPasswordResetMail::class, fn ($mail) => $mail->hasTo($admin->email));
+    }
+
+    public function test_console_account_emails_name_the_login_role(): void
+    {
+        $moderator = Admin::create([
+            'name' => 'Moderator',
+            'email' => 'moderator@example.test',
+            'password' => 'password123',
+            'role' => 'moderator',
+            'is_active' => true,
+        ]);
+
+        $invite = new AdminCreatedMail($moderator, 'invite-code');
+        $reset = new AdminPasswordResetMail($moderator, 'reset-code');
+
+        $this->assertSame('Your NEXF moderator account is ready', $invite->envelope()->subject);
+        $this->assertStringContainsString('A moderator account has been created', $invite->render());
+        $this->assertSame('Your NEXF moderator password was reset', $reset->envelope()->subject);
+        $this->assertStringContainsString('your moderator account', $reset->render());
+        $this->assertSame('super admin', Admin::make(['role' => 'super_admin'])->roleLabel());
     }
 }
