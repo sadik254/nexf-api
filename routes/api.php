@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\CatalogTermController;
 use App\Http\Controllers\ConsoleController;
@@ -186,6 +187,7 @@ Route::prefix('customers')->group(function () {
 });
 
 Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
+    Route::get('/activity-log', [ActivityLogController::class, 'admin'])->middleware('perm:activity_log.view');
     Route::get('/customers', [CustomerController::class, 'index'])->middleware('perm:customers.view');
     Route::get('/customers/lookup', [CustomerController::class, 'lookup'])->middleware('perm:customers.view,customers.lookup');
     Route::post('/customers', [CustomerController::class, 'adminSaveContact'])->middleware('perm:customers.manage');
@@ -510,6 +512,7 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
 });
 
 Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->group(function () {
+    Route::get('/activity-log', [ActivityLogController::class, 'seller'])->middleware('perm:activity_log.view');
     // Staff own-account routes must precede `/staff/{staff}` below.
     Route::post('/staff/me', [SellerStaffController::class, 'me']);
     Route::post('/staff/me/password', [SellerStaffController::class, 'password']);

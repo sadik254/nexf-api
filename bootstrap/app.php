@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         //CORS Middleware
         $middleware->append(CorsMiddleware::class);
+        $middleware->appendToGroup('api', \App\Http\Middleware\ActivityLogMiddleware::class);
         $middleware->alias([
             'sanctum.type' => \App\Http\Middleware\SanctumTypeMiddleware::class,
             'perm' => \App\Http\Middleware\PermissionMiddleware::class,

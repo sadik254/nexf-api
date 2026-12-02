@@ -3,6 +3,7 @@
 use App\Http\Controllers\MediaAssetController;
 use App\Services\MetaConversionsApiService;
 use App\Services\SupportInboxService;
+use App\Models\AuditLog;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -32,3 +33,10 @@ Artisan::command('media:purge-trash', function (MediaAssetController $media): vo
 })->purpose('Permanently purge media files that have been in trash for 30 days');
 
 Schedule::command('media:purge-trash')->daily()->withoutOverlapping();
+
+Artisan::command('activity-log:prune', function (): void {
+    $count = AuditLog::query()->where('created_at', '<', now()->subDays(30))->delete();
+    $this->info("Pruned {$count} activity log entry(s).");
+})->purpose('Delete activity log entries older than 30 days');
+
+Schedule::command('activity-log:prune')->daily()->withoutOverlapping();
