@@ -187,6 +187,7 @@ Route::prefix('customers')->group(function () {
 
 Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::get('/customers', [CustomerController::class, 'index'])->middleware('perm:customers.view');
+    Route::get('/customers/lookup', [CustomerController::class, 'lookup'])->middleware('perm:customers.view,customers.lookup');
     Route::post('/customers', [CustomerController::class, 'adminSaveContact'])->middleware('perm:customers.manage');
     Route::post('/customers/{customer}/delete', [CustomerController::class, 'adminDeleteContact'])->middleware('perm:customers.manage');
     Route::post('/customers/{customer}', [CustomerController::class, 'adminSaveContact'])->middleware('perm:customers.manage');

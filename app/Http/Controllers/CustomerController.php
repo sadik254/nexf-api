@@ -53,6 +53,46 @@ class CustomerController extends Controller
         return response()->json($customers);
     }
 
+    /**
+     * A deliberately narrow customer search used while taking an order.  Unlike
+     * the roster this never exposes name/email searching or partial numbers.
+     */
+    public function lookup(Request $request): JsonResponse
+    {
+        $data = $request->validate(['phone' => ['required', 'string', 'max:32']]);
+        $phone = $this->normalizedPhone($data['phone']);
+
+        if ($phone === null) {
+            throw ValidationException::withMessages(['phone' => ['Enter a full mobile number.']]);
+        }
+
+        $customers = Customer::query()
+            ->whereNull('roster_archived_at')
+            ->where('phone', $phone)
+            ->with('defaultAddress:customer_id,line,area,district')
+            ->limit(5)
+            ->get(['id', 'name', 'phone', 'email', 'email_verified_at']);
+
+        return response()->json(['data' => $customers->map(function (Customer $customer): array {
+            $address = $customer->defaultAddress;
+
+            return [
+                'id' => $customer->id,
+                'name' => $customer->name,
+                'phone' => $customer->phone,
+                'email' => $customer->email,
+                // A manually-created contact is not an account. Verification is
+                // the durable signal that the shopper completed sign-up.
+                'is_account' => $customer->email_verified_at !== null,
+                'default_address' => $address ? [
+                    'line' => $address->line,
+                    'area' => $address->area,
+                    'district' => $address->district,
+                ] : null,
+            ];
+        })->values()]);
+    }
+
     public function adminSaveContact(Request $request, ?Customer $customer = null): JsonResponse
     {
         abort_unless($request->user() instanceof Admin, 403);
