@@ -422,13 +422,13 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/tags', [CatalogTermController::class, 'storeTag'])->middleware('perm:taxonomy.manage');
     Route::post('/tags/{tag}', [CatalogTermController::class, 'updateTag'])->middleware('perm:taxonomy.manage');
     Route::post('/tags/{tag}/delete', [CatalogTermController::class, 'deleteTag'])->middleware('perm:taxonomy.manage');
-    Route::get('/delivery-groups', [DeliveryGroupController::class, 'index'])->middleware('perm:delivery_charges.edit');
+    Route::get('/delivery-groups', [DeliveryGroupController::class, 'index'])->middleware('perm:delivery_charges.edit,orders.manage,orders.take');
     Route::post('/delivery-groups', [DeliveryGroupController::class, 'store'])->middleware('perm:delivery_charges.edit');
     Route::post('/delivery-groups/{deliveryGroup}', [DeliveryGroupController::class, 'update'])->middleware('perm:delivery_charges.edit');
     Route::post('/delivery-groups/{deliveryGroup}/delete', [DeliveryGroupController::class, 'destroy'])->middleware('perm:delivery_charges.edit');
-    Route::get('/platform-delivery-rates', [SellerShippingRateController::class, 'platformIndex'])->middleware('perm:delivery_charges.edit');
+    Route::get('/platform-delivery-rates', [SellerShippingRateController::class, 'platformIndex'])->middleware('perm:delivery_charges.edit,orders.manage,orders.take');
     Route::post('/platform-delivery-rates', [SellerShippingRateController::class, 'platformUpdate'])->middleware('perm:delivery_charges.edit');
-    Route::get('/sellers/{seller}/delivery-rates', [SellerShippingRateController::class, 'adminIndex'])->middleware('perm:delivery_charges.edit');
+    Route::get('/sellers/{seller}/delivery-rates', [SellerShippingRateController::class, 'adminIndex'])->middleware('perm:delivery_charges.edit,orders.manage,orders.take');
     Route::post('/sellers/{seller}/delivery-rates', [SellerShippingRateController::class, 'adminUpdate'])->middleware('perm:delivery_charges.edit');
     Route::get('/console-summary', [ConsoleController::class, 'summary'])->middleware('perm:dashboard.view');
     Route::get('/dashboard', [DashboardController::class, 'admin'])->middleware('perm:dashboard.view');
@@ -588,8 +588,8 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::get('/collections/{collection}', [ProductCollectionController::class, 'show'])->middleware('perm:collections.manage');
     Route::post('/collections/{collection}', [ProductCollectionController::class, 'update'])->middleware('perm:collections.manage');
     Route::post('/collections/{collection}/delete', [ProductCollectionController::class, 'destroy'])->middleware('perm:products.delete');
-    Route::get('/delivery-group', [DeliveryGroupController::class, 'sellerGroup'])->middleware('perm:delivery_charges.edit');
-    Route::get('/delivery-rates', [SellerShippingRateController::class, 'sellerIndex'])->middleware('perm:delivery_charges.edit');
+    Route::get('/delivery-group', [DeliveryGroupController::class, 'sellerGroup'])->middleware('perm:delivery_charges.edit,orders.manage,orders.take');
+    Route::get('/delivery-rates', [SellerShippingRateController::class, 'sellerIndex'])->middleware('perm:delivery_charges.edit,orders.manage,orders.take');
     Route::post('/delivery-rates', [SellerShippingRateController::class, 'sellerUpdate'])->middleware('perm:delivery_charges.edit');
     Route::get('/console-summary', [ConsoleController::class, 'summary'])->middleware('perm:dashboard.view');
     Route::get('/dashboard', [DashboardController::class, 'seller'])->middleware('perm:dashboard.view');

@@ -14,7 +14,7 @@ use Illuminate\Validation\ValidationException;
 
 class DeliveryGroupController extends Controller
 {
-    public function index(Request $request): JsonResponse { $this->admin($request); return response()->json(DeliveryGroup::query()->orderBy('id')->get()->map(fn($group) => $this->shape($group))); }
+    public function index(Request $request): JsonResponse { $this->adminReader($request); return response()->json(DeliveryGroup::query()->orderBy('id')->get()->map(fn($group) => $this->shape($group))); }
     public function publicIndex(): JsonResponse { return response()->json(DeliveryGroup::query()->orderBy('id')->get()->map(fn($group) => $this->shape($group))); }
     public function sellerGroup(Request $request): JsonResponse {
         $seller=$request->user(); abort_unless($seller instanceof Seller,403);
@@ -58,4 +58,5 @@ class DeliveryGroupController extends Controller
         return ['id'=>$group->id,'name'=>$group->name,'seller_ids'=>$ids,'includes_house'=>(bool)$group->includes_house,'ships_from_seller_id'=>$group->ships_from_seller_id===null?null:(int)$group->ships_from_seller_id,'options'=>self::options($group->ships_from_seller_id),'members'=>$members];
     }
     private function admin(Request $request):void{$admin=$request->user();abort_unless($admin instanceof Admin&&in_array($admin->role,['admin','super_admin'],true),403);}
+    private function adminReader(Request $request):void{$admin=$request->user();abort_unless($admin instanceof Admin&&in_array($admin->role,['admin','super_admin','staff','moderator'],true),403);}
 }
