@@ -756,12 +756,19 @@ class OrderController extends Controller
         ] + $this->checkoutRules());
 
         $customer = ! empty($data['customer_id']) ? Customer::findOrFail($data['customer_id']) : null;
+        $isGuestOrder = empty($data['customer_id']) || (bool) ($data['guest'] ?? false);
+        if ($isGuestOrder && $request->user() instanceof Admin) {
+            if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], null, false)) {
+                $customer = $matchedCustomer;
+                $isGuestOrder = false;
+            }
+        }
         $data['ip_address'] = $request->ip();
         $data['exclude_order_id'] = $order->id;
         $actor = $request->attributes->get('seller_staff') ?? $request->user();
         $data['staff_order'] = true;
 
-        $updated = DB::transaction(function () use ($order, $data, $customer, $actor) {
+        $updated = DB::transaction(function () use ($order, $data, $customer, $actor, $isGuestOrder) {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
 
             // NEXF edits only the parcels it ships. Parcels stores ship
@@ -858,7 +865,7 @@ class OrderController extends Controller
             $keptCoupon = $coupon ? null : $keptRedemptions->first();
             $locked->fill([
                 'customer_id' => $customer?->id, 'reseller_id' => $customer?->reseller_id,
-                'is_guest' => empty($data['customer_id']) || (bool) ($data['guest'] ?? false),
+                'is_guest' => $isGuestOrder,
                 'payment_method_id' => $paymentMethod->id, 'payment_method_code' => $paymentMethod->code, 'payment_method_name' => $paymentMethod->name,
                 'shipping_method_id' => $shippingMethod->id, 'shipping_method_code' => $shippingMethod->code, 'shipping_method_name' => $shippingMethod->name,
                 'shipping_currency' => $shippingMethod->currency, 'shipping_name' => $data['shipping_name'], 'shipping_phone' => $data['shipping_phone'],
@@ -1600,6 +1607,20 @@ class OrderController extends Controller
             $this->turnstile->assertHuman($request, $isGuestCheckout);
         }
 
+        // Public checkout has to prove both phone and email. Console-created
+        // guest orders can use a uniquely matching verified account phone.
+        if ($isGuestCheckout) {
+            if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], $data['shipping_email'] ?? null, true)) {
+                $customer = $matchedCustomer;
+                $isGuestOrder = false;
+            }
+        } elseif ($isAdminOrder && $isGuestOrder && $actor instanceof Admin) {
+            if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], null, false)) {
+                $customer = $matchedCustomer;
+                $isGuestOrder = false;
+            }
+        }
+
         $exchangeReturn = null;
         if (! empty($data['exchange_for'])) {
             $exchangeReturn = ReturnRequest::query()->with(['order:id,customer_id', 'exchangeOrder:id,status'])->findOrFail($data['exchange_for']);
@@ -1964,9 +1985,9 @@ class OrderController extends Controller
         $response = $this->store($request);
         if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300) {
             $payload = $response->getData(true);
-            $payload['order']['is_guest'] = empty($data['customer_id']) || ($data['guest'] ?? false);
             $created = Order::query()->with('createdBy:id,name,role')->findOrFail($payload['order']['id']);
-            $created->update(['is_guest' => $payload['order']['is_guest']]);
+            $payload['order']['is_guest'] = (bool) $created->is_guest;
+            $payload['order']['customer_id'] = $created->customer_id;
             $payload['order']['created_by'] = $created->fresh(['createdBy:id,name,role'])->createdBy?->only(['id', 'name', 'role']);
             $response->setData($payload);
             if ($adminActor->isModerator() && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
@@ -2121,6 +2142,30 @@ class OrderController extends Controller
         if (! preg_match('/^01[3-9][0-9]{8}$/', $phone)) {
             throw ValidationException::withMessages(['shipping_phone' => ['Enter a valid Bangladesh mobile number.']]);
         }
+    }
+
+    /**
+     * Finds an actual customer account, never a console-only contact. Phone is
+     * normalised in PHP so legacy +880/880 values cannot create a false miss.
+     */
+    private function verifiedGuestAccount(string $phone, ?string $email, bool $requireEmail): ?Customer
+    {
+        $normalisedPhone = $this->normalizedHistoryPhone($phone);
+        if ($normalisedPhone === null || ($requireEmail && trim((string) $email) === '')) {
+            return null;
+        }
+
+        $matches = Customer::query()
+            ->whereNotNull('email_verified_at')
+            ->where('phone', 'like', '%'.substr($normalisedPhone, -10))
+            ->get()
+            ->filter(fn (Customer $customer) => $this->normalizedHistoryPhone($customer->phone) === $normalisedPhone)
+            ->when($requireEmail, fn ($customers) => $customers->filter(
+                fn (Customer $customer) => strcasecmp(trim((string) $customer->email), trim((string) $email)) === 0,
+            ))
+            ->values();
+
+        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     /**
