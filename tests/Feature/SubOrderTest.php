@@ -377,6 +377,11 @@ class SubOrderTest extends TestCase
         $this->assertSame($seller->id, $group->seller_id);
         $this->assertSame('seller', $group->ships_by);
         $this->assertSame('0.00', $replacement['total']);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'return_request.exchange_order_created',
+            'subject_id' => $return['id'],
+            'summary' => "Created {$replacement['order_number']} for {$return['reference']}",
+        ]);
 
         \App\Models\Order::whereKey($replacement['id'])->update(['status' => 'cancelled']);
         $retry = $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$return['id']}/exchange-order", [

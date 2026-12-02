@@ -10,6 +10,7 @@ use App\Models\Seller;
 use App\Models\SupportTicket;
 use App\Models\CustomerWalletTransaction;
 use App\Services\InventoryService;
+use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -276,7 +277,17 @@ class ReturnRequestController extends Controller
         if ($staff = $request->attributes->get('seller_staff')) $exchangeRequest->attributes->set('seller_staff', $staff);
         $exchangeRequest->setUserResolver(fn () => $returnRequest->customer);
 
-        return app(OrderController::class)->store($exchangeRequest);
+        $response = app(OrderController::class)->store($exchangeRequest);
+        if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300) {
+            $exchangeOrder = \App\Models\Order::query()->find(data_get($response->getData(true), 'order.id'));
+            if ($exchangeOrder) {
+                app(AuditLogService::class)->record($request, 'returns.manage', 'return_request.exchange_order_created', $returnRequest, [
+                    ['label' => 'Exchange order', 'from' => null, 'to' => $exchangeOrder->order_number],
+                ]);
+            }
+        }
+
+        return $response;
     }
 
     public function restock(Request $request, ReturnRequest $returnRequest): JsonResponse

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\AuditLog;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\FraudGuardBlock;
@@ -98,6 +99,25 @@ class CheckoutOrderRegressionTest extends TestCase
         $this->withToken($token)->postJson('/api/admin/orders', $this->payload($product, $payment, $inside) + [
             'shipping_name' => 'Blocked Buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka',
         ])->assertCreated();
+    }
+
+    public function test_console_created_order_has_one_linked_compact_activity_entry(): void
+    {
+        [, $product, $payment, $inside] = $this->fixtures();
+        $admin = Admin::create(['name' => 'Order taker', 'email' => 'order-taker@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:orders'])->plainTextToken;
+
+        $order = $this->withToken($token)->postJson('/api/admin/orders', $this->payload($product, $payment, $inside) + [
+            'shipping_name' => 'Guest buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka',
+        ])->assertCreated()->json('order');
+
+        $entry = AuditLog::query()->where('action', 'order.created')->sole();
+        $this->assertSame($admin->id, $entry->actor_id);
+        $this->assertSame($order['id'], $entry->subject_id);
+        $this->assertSame($order['order_number'], $entry->subject_label);
+        $this->assertSame("Created {$order['order_number']}", $entry->summary);
+        $this->assertSame('Items', $entry->changes[1]['label']);
+        $this->assertSame('1 item', $entry->changes[1]['to']);
     }
 
     public function test_preview_lists_every_automatic_discount_and_persists_each_redemption(): void

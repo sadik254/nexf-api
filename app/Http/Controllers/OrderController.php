@@ -333,7 +333,13 @@ class OrderController extends Controller
         $request->attributes->set('admin_guest', empty($data['customer_id']) || (bool) ($data['guest'] ?? false));
         $request->setUserResolver(fn () => $customer);
 
-        return $this->store($request);
+        $response = $this->store($request);
+        if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300) {
+            $order = Order::query()->find(data_get($response->getData(true), 'order.id'));
+            if ($order) $this->auditCreatedOrder($request, $order);
+        }
+
+        return $response;
     }
 
     /** Edit an order only when every live parcel is operated by this store. */
@@ -1990,19 +1996,33 @@ class OrderController extends Controller
             $payload['order']['customer_id'] = $created->customer_id;
             $payload['order']['created_by'] = $created->fresh(['createdBy:id,name,role'])->createdBy?->only(['id', 'name', 'role']);
             $response->setData($payload);
-            if ($adminActor->isModerator() && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
-                $order = Order::find($payload['order']['id']);
-                if ($order) {
-                    app(AuditLogService::class)->record($request, 'orders.special_discount', 'order.special_discount_created', $order, [
-                        'manual_discount_kind' => $order->manual_discount_kind,
-                        'manual_discount_value' => $order->manual_discount_value,
-                    ]);
-                    $request->attributes->set('rbac_audited', true);
-                }
+            $order = Order::find($payload['order']['id']);
+            if ($order && $adminActor->isModerator() && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
+                $this->auditCreatedOrder($request, $order, 'orders.special_discount', 'order.special_discount_created');
+                $request->attributes->set('rbac_audited', true);
+            } elseif ($order) {
+                $this->auditCreatedOrder($request, $order);
             }
         }
 
         return $response;
+    }
+
+    /** Write one compact, linked activity entry after a successful console order create. */
+    private function auditCreatedOrder(Request $request, Order $order, ?string $permission = 'orders.manage', string $action = 'order.created'): void
+    {
+        $order->loadMissing(['customer:id,name', 'paymentMethod:id,name']);
+        $itemCount = (int) $order->items()->sum('quantity');
+        $changes = [
+            ['label' => 'Customer', 'from' => null, 'to' => $order->customer?->name ?: $order->shipping_name],
+            ['label' => 'Items', 'from' => null, 'to' => $itemCount.' '.($itemCount === 1 ? 'item' : 'items')],
+            ['label' => 'Total', 'from' => null, 'to' => '৳'.number_format((float) $order->total, 2)],
+            ['label' => 'Payment method', 'from' => null, 'to' => $order->paymentMethod?->name ?: $order->payment_method_name],
+        ];
+        if ($action === 'order.special_discount_created') {
+            $changes[] = ['label' => 'Special discount', 'from' => null, 'to' => '৳'.number_format((float) $order->manual_discount_value, 2)];
+        }
+        app(AuditLogService::class)->record($request, $permission ?? 'orders.manage', $action, $order, array_values(array_filter($changes, fn (array $change) => $change['to'] !== null && $change['to'] !== '')));
     }
 
     /** Lock and recheck every discount that contributed to a checkout quote. */
