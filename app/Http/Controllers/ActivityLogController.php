@@ -15,7 +15,7 @@ class ActivityLogController extends Controller
     private function index(Request $request, ?Seller $seller): JsonResponse
     {
         $data=$request->validate(['from'=>['nullable','date_format:Y-m-d'],'to'=>['nullable','date_format:Y-m-d'],'area'=>['nullable','in:orders,products,people,settings'],'actor'=>['nullable','string','max:100'],'role'=>['nullable','in:superadmin,admin,staff,moderator,seller,seller_staff'],'store'=>[$seller?'prohibited':'nullable','integer','exists:sellers,id'],'q'=>['nullable','string','max:200'],'page'=>['nullable','integer','min:1'],'per_page'=>['nullable','integer','min:1','max:50']]);
-        $query=AuditLog::query()->when($seller,fn($q)=>$q->where('store_id',$seller->id));
+        $query=AuditLog::query()->when($seller,fn($q)=>$q->where('store_id',$seller->id)->whereIn('actor_type',['seller','seller_staff']));
         if($seller)$data['role']=in_array($data['role']??null,['seller','seller_staff'],true)?$data['role']:null;
         $this->filters($query,$data,false);$base=clone $query;
         $counts=collect(['orders','products','people','settings'])->mapWithKeys(fn($area)=>[$area=>(clone $base)->where('area',$area)->count()]);$counts->put('all',(clone $base)->count());

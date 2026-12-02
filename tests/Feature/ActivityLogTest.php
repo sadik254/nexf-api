@@ -35,8 +35,9 @@ class ActivityLogTest extends TestCase
         $ownerToken = $seller->createToken('test', ['seller'])->plainTextToken;
         $staffToken = $staff->createToken('test', ['seller'])->plainTextToken;
         AuditLog::create(['actor_type' => 'seller', 'actor_id' => $seller->id, 'actor_name' => $seller->seller_name, 'actor_role' => 'seller', 'store_id' => $seller->id, 'store_name' => $seller->store_name, 'area' => 'products', 'action' => 'product.updated', 'summary' => 'Edited Item', 'created_at' => now()]);
+        AuditLog::create(['actor_type' => 'admin', 'actor_id' => 99, 'actor_name' => 'NEXF Admin', 'actor_role' => 'admin', 'store_id' => $seller->id, 'store_name' => $seller->store_name, 'area' => 'products', 'action' => 'product.updated', 'summary' => 'Edited Item', 'created_at' => now()]);
 
-        $this->withToken($ownerToken)->getJson('/api/seller/activity-log')->assertOk()->assertJsonPath('counts.products', 1);
+        $this->withToken($ownerToken)->getJson('/api/seller/activity-log')->assertOk()->assertJsonPath('counts.products', 1)->assertJsonCount(1, 'people');
         $this->withToken($staffToken)->getJson('/api/seller/activity-log')->assertForbidden();
     }
 }
