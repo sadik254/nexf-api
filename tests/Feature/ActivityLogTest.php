@@ -6,7 +6,11 @@ use App\Models\Admin;
 use App\Models\AuditLog;
 use App\Models\Seller;
 use App\Models\SellerStaff;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Services\AuditLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -39,5 +43,23 @@ class ActivityLogTest extends TestCase
 
         $this->withToken($ownerToken)->getJson('/api/seller/activity-log')->assertOk()->assertJsonPath('counts.products', 1)->assertJsonCount(1, 'people');
         $this->withToken($staffToken)->getJson('/api/seller/activity-log')->assertForbidden();
+    }
+
+    public function test_item_status_activity_is_named_and_no_op_writes_are_not_logged(): void
+    {
+        $admin = Admin::create(['name' => 'Activity admin', 'email' => 'item-activity@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $order = Order::create(['order_number' => 'NEXF-ITEM-1', 'status' => 'pending', 'payment_status' => 'unpaid', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka']);
+        $item = OrderItem::create(['order_id' => $order->id, 'product_name' => 'Tee', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 50, 'line_subtotal' => 100, 'line_cost' => 50, 'line_profit' => 50, 'fulfillment_status' => 'packed', 'variation_labels' => [['group' => 'Size', 'value' => 'M']]]);
+        $before = $item->getAttributes();
+        $item->update(['fulfillment_status' => 'shipped']);
+        $request = Request::create("/api/admin/orders/{$order->id}/items/{$item->id}/fulfillment", 'POST', ['status' => 'shipped']);
+        $request->setUserResolver(fn () => $admin);
+        app(AuditLogService::class)->recordAutomatic($request, $item, $before);
+
+        $this->assertDatabaseHas('audit_logs', ['action' => 'order_item.status_changed', 'summary' => "Changed an item's status on NEXF-ITEM-1"]);
+        $this->assertSame('Tee (M): Status', AuditLog::latest('id')->firstOrFail()->changes[0]['label']);
+        $count = AuditLog::count();
+        app(AuditLogService::class)->recordAutomatic($request, $item, $item->getAttributes());
+        $this->assertSame($count, AuditLog::count());
     }
 }
