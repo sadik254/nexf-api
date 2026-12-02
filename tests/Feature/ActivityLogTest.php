@@ -62,4 +62,20 @@ class ActivityLogTest extends TestCase
         app(AuditLogService::class)->recordAutomatic($request, $item, $item->getAttributes());
         $this->assertSame($count, AuditLog::count());
     }
+
+    public function test_old_rows_hydrate_a_non_empty_actor_with_a_normalized_key(): void
+    {
+        $admin = Admin::create(['name' => 'Old log admin', 'email' => 'old-log-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        AuditLog::create(['actor_type' => Admin::class, 'actor_id' => $admin->id, 'action' => 'POST api/admin/orders/38', 'created_at' => now()]);
+        AuditLog::create(['actor_type' => Admin::class, 'actor_id' => 99999, 'action' => 'POST api/admin/orders/39', 'created_at' => now()->subSecond()]);
+
+        $this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()
+            ->assertJsonPath('entries.data.0.actor.key', "admin:{$admin->id}")
+            ->assertJsonPath('entries.data.0.actor.name', 'Old log admin')
+            ->assertJsonPath('entries.data.0.actor.role', 'superadmin')
+            ->assertJsonPath('entries.data.1.actor.name', 'Deleted account');
+        $this->withToken($token)->getJson('/api/admin/activity-log?role=superadmin')->assertOk()
+            ->assertJsonCount(1, 'entries.data')->assertJsonPath('entries.data.0.actor.name', 'Old log admin');
+    }
 }
