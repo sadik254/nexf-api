@@ -15,6 +15,14 @@ class ConsoleNotificationService
         Admin::query()->where('is_active', true)->get(['id'])->each(fn (Admin $admin) => $this->create('admin', $admin->id, $type, $title, $body, $data, $source));
     }
 
+    /** Order alerts only reach console logins that can open that order. */
+    private function orderAdmins(Order $order, string $type, string $title, ?string $body = null, array $data = [], ?string $source = null): void
+    {
+        Admin::query()->where('is_active', true)->get()
+            ->filter(fn (Admin $admin) => $admin->canSeeOrder($order))
+            ->each(fn (Admin $admin) => $this->create('admin', $admin->id, $type, $title, $body, $data, $source));
+    }
+
     public function seller(int $sellerId, string $type, string $title, ?string $body = null, array $data = [], ?string $source = null): void
     {
         $this->create('seller', $sellerId, $type, $title, $body, $data, $source);
@@ -28,7 +36,7 @@ class ConsoleNotificationService
     public function orderPlaced(Order $order): void
     {
         $data = $this->orderData($order);
-        $this->admins('order_new', 'New order '.$order->order_number, 'A new order needs review.', $data, "order:{$order->id}:new");
+        $this->orderAdmins($order, 'order_new', 'New order '.$order->order_number, 'A new order needs review.', $data, "order:{$order->id}:new");
         if (! $order->isHeldFromSeller()) $this->orderReleased($order);
     }
 
@@ -42,13 +50,13 @@ class ConsoleNotificationService
     {
         $data = $this->orderData($order);
         $title = 'Order '.$order->order_number.' cancelled';
-        $this->admins('order_cancelled', $title, 'The shopper cancelled this order.', $data, "order:{$order->id}:cancelled");
+        $this->orderAdmins($order, 'order_cancelled', $title, 'The shopper cancelled this order.', $data, "order:{$order->id}:cancelled");
         $order->items()->whereNotNull('seller_id')->pluck('seller_id')->unique()->each(fn (int $sellerId) => $this->seller($sellerId, 'order_cancelled', $title, 'The shopper cancelled this order.', $data, "order:{$order->id}:cancelled"));
     }
 
     public function manualPayment(Order $order): void
     {
-        $this->admins('payment_submitted', 'Payment waiting for verification', "{$order->order_number} has a submitted manual payment.", $this->orderData($order) + ['url' => '/dashboard/payments'], "order:{$order->id}:payment-submitted");
+        $this->orderAdmins($order, 'payment_submitted', 'Payment waiting for verification', "{$order->order_number} has a submitted manual payment.", $this->orderData($order) + ['url' => '/dashboard/payments'], "order:{$order->id}:payment-submitted");
     }
 
     public function returnRequested(\App\Models\ReturnRequest $return): void

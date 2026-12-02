@@ -48,7 +48,9 @@ class OrderNotificationService
     }
     private function notifyOperations(Order $order, string $subject, string $message, ?string $heading = null): void {
         if (! $order->isHeldFromSeller()) foreach ($order->items->pluck('seller')->filter()->unique('id') as $seller) $this->sendTo($seller->email, $order, $subject, $message, 'seller', $seller->id, $heading);
-        foreach (Admin::query()->where('is_active', true)->pluck('email') as $email) $this->sendTo($email, $order, $subject, $message, 'admin', null, $heading);
+        foreach (Admin::query()->where('is_active', true)->get() as $admin) {
+            if ($admin->canSeeOrder($order)) $this->sendTo($admin->email, $order, $subject, $message, 'admin', null, $heading);
+        }
     }
     private function send(Order $order, string $subject, string $message, ?string $heading = null): void { $email = $order->shipping_email ?: $order->customer?->email; if ($email) $this->sendTo($email, $order, $subject, $message, 'customer', null, $heading); }
     private function sendTo(string $email, Order $order, string $subject, string $message, string $audience = 'customer', ?int $sellerId = null, ?string $heading = null): void { try { Mail::to($email)->send(new OrderNotificationMail($order, $subject, $message, $audience, $sellerId, $heading)); } catch (\Throwable $e) { Log::warning('Order notification failed', ['order_id' => $order->id, 'email' => $email, 'error' => $e->getMessage()]); } }

@@ -6,9 +6,13 @@ use App\Models\Admin;
 use App\Models\ConsoleNotification;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderStoreGroup;
 use App\Models\Seller;
 use App\Services\ConsoleNotificationService;
+use App\Services\OrderNotificationService;
+use App\Mail\OrderNotificationMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class ConsoleNotificationTest extends TestCase
@@ -62,5 +66,35 @@ class ConsoleNotificationTest extends TestCase
 
         $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $admin->id, 'type' => 'order_new']);
         $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'seller', 'recipient_id' => $seller->id, 'type' => 'order_new']);
+    }
+
+    public function test_order_alerts_and_emails_only_reach_console_logins_that_can_open_the_order(): void
+    {
+        Mail::fake();
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'visible-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $owner = Admin::create(['name' => 'Order moderator', 'email' => 'visible-moderator@example.test', 'password' => 'password123', 'role' => 'moderator', 'is_active' => true]);
+        $otherModerator = Admin::create(['name' => 'Other moderator', 'email' => 'hidden-moderator@example.test', 'password' => 'password123', 'role' => 'moderator', 'is_active' => true]);
+        $staff = Admin::create(['name' => 'NEXF staff', 'email' => 'hidden-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'NEXF-VISIBILITY', 'created_by_admin_id' => $owner->id, 'status' => 'pending', 'payment_status' => 'unpaid', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_email' => 'buyer@example.test', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka']);
+        OrderStoreGroup::create(['order_id' => $order->id, 'store_name' => 'Seller parcel', 'ships_by' => 'seller', 'subtotal' => 100, 'shipping_charge' => 0]);
+
+        app(OrderNotificationService::class)->placed($order);
+        Mail::assertSent(OrderNotificationMail::class, fn (OrderNotificationMail $mail) => $mail->audience === 'admin' && $mail->hasTo($admin->email));
+        Mail::assertSent(OrderNotificationMail::class, fn (OrderNotificationMail $mail) => $mail->audience === 'admin' && $mail->hasTo($owner->email));
+        Mail::assertNotSent(OrderNotificationMail::class, fn (OrderNotificationMail $mail) => $mail->audience === 'admin' && ($mail->hasTo($otherModerator->email) || $mail->hasTo($staff->email)));
+
+        $bells = app(ConsoleNotificationService::class);
+        $bells->orderCancelled($order);
+        $bells->manualPayment($order);
+        foreach (['order_new', 'order_cancelled', 'payment_submitted'] as $type) {
+            $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $admin->id, 'type' => $type]);
+            $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $owner->id, 'type' => $type]);
+            $this->assertDatabaseMissing('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $otherModerator->id, 'type' => $type]);
+            $this->assertDatabaseMissing('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $staff->id, 'type' => $type]);
+        }
+
+        $order->storeGroups()->update(['ships_by' => 'nexf']);
+        app(ConsoleNotificationService::class)->orderPlaced($order->fresh());
+        $this->assertDatabaseHas('console_notifications', ['recipient_type' => 'admin', 'recipient_id' => $staff->id, 'type' => 'order_new']);
     }
 }

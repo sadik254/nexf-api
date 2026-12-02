@@ -66,6 +66,17 @@ class Admin extends Authenticatable
 
     public function isModerator(): bool { return $this->role === 'moderator'; }
 
+    /** Same order scope enforced by OrderController for NEXF console logins. */
+    public function canSeeOrder(Order $order): bool
+    {
+        if ($this->isModerator()) return (int) $order->created_by_admin_id === (int) $this->id;
+        if (! $this->isHouseStaff()) return true;
+
+        return $order->relationLoaded('storeGroups')
+            ? $order->storeGroups->contains(fn ($group) => $group->ships_by === 'nexf')
+            : $order->storeGroups()->where('ships_by', 'nexf')->exists();
+    }
+
     /** The role label used in emails sent to console logins. */
     public function roleLabel(): string
     {
