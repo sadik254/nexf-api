@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class SellerController extends Controller
@@ -177,7 +178,7 @@ class SellerController extends Controller
         });
         if ($created) {
             $code = $this->passwordResets->issue($saved, 'seller');
-            Mail::to($saved->email)->send(new SellerApprovedMail($saved, $code));
+            $this->sendApprovedMail($saved, $code);
         }
         return response()->json($saved, $seller ? 200 : 201);
     }
@@ -411,7 +412,11 @@ class SellerController extends Controller
             // create-password invitation rather than a password-reset email.
             if ($staff->password === null) {
                 $code = $this->passwordResets->issue($staff, 'seller_staff');
-                Mail::to($staff->email)->send(new StaffInvitedMail($staff->name, $staff->email, $staff->seller->store_name, $code));
+                try {
+                    Mail::to($staff->email)->send(new StaffInvitedMail($staff->name, $staff->email, $staff->seller->store_name, $code));
+                } catch (\Throwable $exception) {
+                    Log::warning('Seller staff invite email could not be resent.', ['seller_id' => $staff->seller_id, 'staff_id' => $staff->id, 'email' => $staff->email, 'exception' => $exception->getMessage()]);
+                }
             } else {
                 $this->passwordResets->send($staff, 'seller_staff');
             }
@@ -465,9 +470,9 @@ class SellerController extends Controller
         ])->save();
 
         $code = $needsInvite ? $this->passwordResets->issue($seller, 'seller') : null;
-        Mail::to($seller->email)->send(new SellerApprovedMail($seller, $code));
+        $mailSent = $this->sendApprovedMail($seller, $code);
 
-        return response()->json(['message' => 'Seller approved and invite sent.']);
+        return response()->json(['message' => $mailSent ? 'Seller approved and invite sent.' : "Seller approved, but the invite email couldn't be sent.", 'mail_sent' => $mailSent]);
     }
 
     public function reject(Seller $seller, Request $request): JsonResponse
@@ -496,6 +501,17 @@ class SellerController extends Controller
     private function uploadToCdn(\Illuminate\Http\UploadedFile $file, string $directory = 'media'): string
     {
         return app(\App\Services\MediaUploadService::class)->upload($file, $directory);
+    }
+
+    private function sendApprovedMail(Seller $seller, ?string $code): bool
+    {
+        try {
+            Mail::to($seller->email)->send(new SellerApprovedMail($seller, $code));
+            return true;
+        } catch (\Throwable $exception) {
+            Log::warning('Seller approval email could not be sent.', ['seller_id' => $seller->id, 'email' => $seller->email, 'exception' => $exception->getMessage()]);
+            return false;
+        }
     }
 
     private function uniqueStoreSlug(string $storeName): string

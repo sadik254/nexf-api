@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use App\Mail\AdminCreatedMail;
 use App\Mail\AdminPasswordResetMail;
 use App\Services\PasswordResetCodeService;
@@ -54,7 +55,7 @@ class AdminController extends Controller
             ->when($role === 'moderator', fn ($q) => $q->where('role', 'moderator'))
             ->whereIn('role', ['super_admin', 'admin', 'staff', 'moderator'])
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
-            ->selectRaw("id as actor_id, 'admin' as actor_type, name, email, CASE WHEN role = 'super_admin' THEN 'superadmin' WHEN role = 'staff' THEN 'staff' WHEN role = 'moderator' THEN 'moderator' ELSE 'admin' END as role, CASE WHEN is_active = 1 THEN 'active' ELSE 'suspended' END as status, NULL as linked_to, created_at");
+            ->selectRaw("id as actor_id, 'admin' as actor_type, name, email, CASE WHEN role = 'super_admin' THEN 'superadmin' WHEN role = 'staff' THEN 'staff' WHEN role = 'moderator' THEN 'moderator' ELSE 'admin' END as role, CASE WHEN is_active = 0 THEN 'suspended' WHEN last_login_at IS NULL THEN 'invited' ELSE 'active' END as status, NULL as linked_to, created_at");
         $sellers = DB::table('sellers')->whereNull('roster_archived_at')
             ->when($role !== null && $role !== 'seller', fn ($q) => $q->whereRaw('1 = 0'))
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('seller_name', 'like', "%{$search}%")->orWhere('store_name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
@@ -169,11 +170,12 @@ class AdminController extends Controller
         ]);
 
         $code = $this->passwordResets->issue($admin, 'admin');
-        Mail::to($admin->email)->send(new AdminCreatedMail($admin, $code));
+        $mailSent = $this->sendInvite($admin, $code);
 
         return response()->json([
-            'message' => 'Admin created successfully.',
+            'message' => $mailSent ? 'Admin created successfully.' : "Admin created, but the invite email couldn't be sent.",
             'admin' => $admin,
+            'mail_sent' => $mailSent,
         ], 201);
     }
 
@@ -309,6 +311,36 @@ class AdminController extends Controller
         $code = $this->passwordResets->issue($admin, 'admin');
         Mail::to($admin->email)->send(new AdminPasswordResetMail($admin, $code));
         return response()->json(['message' => 'Password reset link sent.']);
+    }
+
+    public function resendInvite(Admin $admin, Request $request): JsonResponse
+    {
+        /** @var Admin|null $actor */
+        $actor = $request->user();
+        if (! $this->canManageTeam($actor)) return response()->json(['message' => 'Forbidden.'], 403);
+        if ($this->isLimitedTeamManager($actor) && $admin->role === 'super_admin') {
+            return response()->json(['message' => 'Super admins can only be managed by a super admin.'], 403);
+        }
+        if (! $admin->is_active) return response()->json(['message' => 'Suspended admins cannot receive an invite.'], 422);
+        if ($admin->last_login_at !== null) return response()->json(['message' => 'This user has already signed in.'], 422);
+
+        $code = $this->passwordResets->issue($admin, 'admin');
+        if (! $this->sendInvite($admin, $code)) {
+            return response()->json(['message' => 'The invite email could not be sent. Check the mail server settings and try again.'], 503);
+        }
+
+        return response()->json(['message' => 'Invite email sent.']);
+    }
+
+    private function sendInvite(Admin $admin, string $code): bool
+    {
+        try {
+            Mail::to($admin->email)->send(new AdminCreatedMail($admin, $code));
+            return true;
+        } catch (\Throwable $exception) {
+            Log::warning('Admin invite email could not be sent.', ['admin_id' => $admin->id, 'email' => $admin->email, 'exception' => $exception->getMessage()]);
+            return false;
+        }
     }
 
     private function activeSuperAdminCount(): int

@@ -267,6 +267,7 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->get('/user-roster', [AdminController::class, 'userRoster']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->get('/admins/{admin}', [AdminController::class, 'show']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}', [AdminController::class, 'updateAdmin']);
+    Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}/resend-invite', [AdminController::class, 'resendInvite']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}/reset-password', [AdminController::class, 'sendPasswordReset']);
     Route::middleware(['sanctum.type:admin', 'perm:admins.manage,team.manage'])->post('/admins/{admin}/delete', [AdminController::class, 'destroy']);
 

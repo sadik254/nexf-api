@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -114,7 +115,11 @@ class SellerStaffController extends Controller
     private function invite(SellerStaff $staff, Seller $seller): void
     {
         $code = app(PasswordResetCodeService::class)->issue($staff, 'seller_staff', 60 * 24 * 7);
-        Mail::to($staff->email)->send(new StaffInvitedMail($staff->name, $staff->email, $seller->store_name, $code));
+        try {
+            Mail::to($staff->email)->send(new StaffInvitedMail($staff->name, $staff->email, $seller->store_name, $code));
+        } catch (\Throwable $exception) {
+            Log::warning('Seller staff invite email could not be sent.', ['seller_id' => $seller->id, 'staff_id' => $staff->id, 'email' => $staff->email, 'exception' => $exception->getMessage()]);
+        }
     }
 
     public function me(Request $request): JsonResponse
