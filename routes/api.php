@@ -58,6 +58,7 @@ use App\Http\Controllers\StoreChatController;
 use App\Http\Controllers\StoreLayoutController;
 use App\Http\Controllers\StoreProductController;
 use App\Http\Controllers\SupportTicketController;
+use App\Http\Controllers\TeamSalesController;
 use App\Http\Controllers\WalletRewardController;
 use App\Http\Controllers\WithdrawalController;
 use App\Models\ConsoleNotification;
@@ -189,6 +190,7 @@ Route::prefix('customers')->group(function () {
 
 Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::get('/activity-log', [ActivityLogController::class, 'admin'])->middleware('perm:activity_log.view');
+    Route::get('/team-sales', [TeamSalesController::class, 'index'])->middleware('perm:team.manage');
     Route::get('/customers', [CustomerController::class, 'index'])->middleware('perm:customers.view');
     Route::get('/customers/lookup', [CustomerController::class, 'lookup'])->middleware('perm:customers.view,customers.lookup');
     Route::post('/customers', [CustomerController::class, 'adminSaveContact'])->middleware('perm:customers.manage');
