@@ -59,6 +59,45 @@ class AuditLoggingTest extends TestCase
 
         $changes = AuditLog::latest('id')->firstOrFail()->changes;
         $this->assertSame(['label' => 'Store', 'from' => 'NEXF Lifestyle', 'to' => 'Readable Store'], $changes[0]);
-        $this->assertSame(['label' => 'Gallery', 'from' => null, 'to' => 'https://media.example.test/photo.jpg'], $changes[1]);
+        $this->assertSame(['label' => 'Gallery', 'from' => null, 'to' => 'Added https://media.example.test/photo.jpg'], $changes[1]);
+    }
+
+    public function test_settings_lists_describe_additions_removals_and_reordering(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'audit-lists@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $request = Request::create('/api/admin/homepage/notices/reorder', 'POST');
+        $request->setUserResolver(fn () => $admin);
+
+        app(AuditLogService::class)->recordSettings($request, 'Homepage notices', [
+            'id:1' => 'Winter sale',
+            'id:2' => 'Free delivery',
+        ], [
+            'id:2' => 'Free delivery',
+            'id:1' => 'Winter sale',
+            'id:3' => 'New arrivals',
+        ]);
+
+        $entry = AuditLog::latest('id')->firstOrFail();
+        $this->assertSame('Changed Homepage notices', $entry->summary);
+        $this->assertSame('api/admin/homepage/notices/reorder', $entry->path);
+        $this->assertContains(['label' => 'Homepage notices', 'from' => null, 'to' => 'Added New arrivals'], $entry->changes);
+        $this->assertContains(['label' => 'Order', 'from' => 'Winter sale, Free delivery', 'to' => 'Free delivery, Winter sale, New arrivals'], $entry->changes);
+    }
+
+    public function test_structured_product_values_are_never_logged_as_raw_json(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'audit-structured@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $category = ProductCategory::create(['name' => 'Clothing', 'slug' => 'audit-clothing']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Shirt', 'slug' => 'audit-shirt', 'product_type' => 'variable', 'status' => 'active', 'gallery' => ['M']]);
+        $before = $product->getAttributes();
+        $product->update(['gallery' => ['M', 'Black']]);
+        $request = Request::create("/api/admin/products/{$product->id}", 'POST');
+        $request->setUserResolver(fn () => $admin);
+
+        app(AuditLogService::class)->recordAutomatic($request, $product, $before);
+
+        $changes = AuditLog::latest('id')->firstOrFail()->changes;
+        $this->assertContains(['label' => 'Gallery', 'from' => null, 'to' => 'Added Black'], $changes);
+        $this->assertSame('Added Black', $changes[0]['to']);
     }
 }

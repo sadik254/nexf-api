@@ -5,7 +5,11 @@ namespace App\Services;
 use App\Models\FraudGuardSetting;
 use App\Models\HomepageCategoryCard;
 use App\Models\HomepageClient;
+use App\Models\HomepageBanner;
+use App\Models\HomepageNotice;
+use App\Models\HomepageOfferSet;
 use App\Models\HomepageTrustBadge;
+use App\Models\ProductCategory;
 use App\Models\SellerShippingRate;
 use App\Models\ShippingMethod;
 use App\Models\SiteSetting;
@@ -26,6 +30,10 @@ class SettingsActivitySnapshotService
         if ($path === 'api/admin/homepage/trust-badges') return ['label' => 'Trust badges', 'value' => $this->named(HomepageTrustBadge::query()->orderBy('sort_order')->get(), 'label')];
         if ($path === 'api/admin/homepage/category-cards') return ['label' => 'Category cards', 'value' => $this->named(HomepageCategoryCard::query()->orderBy('sort_order')->get(), 'name')];
         if ($path === 'api/admin/homepage/clients') return ['label' => 'Client logos', 'value' => $this->named(HomepageClient::query()->orderBy('sort_order')->get(), 'name')];
+        if ($path === 'api/admin/homepage/banners/reorder') return ['label' => 'Homepage banners', 'value' => $this->named(HomepageBanner::query()->orderBy('sort_order')->get(), 'title')];
+        if ($path === 'api/admin/homepage/notices/reorder') return ['label' => 'Homepage notices', 'value' => $this->named(HomepageNotice::query()->orderBy('sort_order')->get(), 'text')];
+        if ($path === 'api/admin/product-categories/reorder') return ['label' => 'Category order', 'value' => $this->named(ProductCategory::query()->whereNull('parent_id')->orderBy('sort_order')->get(), 'name')];
+        if (preg_match('~^api/admin/homepage/offer-sets/\d+/blocks/reorder$~', $path) && ($set = $request->route('offerSet')) instanceof HomepageOfferSet) return ['label' => 'Offer block order', 'value' => $this->named($set->blocks()->orderBy('slot')->get(), 'title')];
         if (str_ends_with($path, '/delivery-rates') || $path === 'api/admin/platform-delivery-rates') {
             $sellerId = $request->route('seller')?->id ?? ($path === 'api/seller/delivery-rates' ? $request->user()?->id : null);
             $methods = ShippingMethod::query()->where('is_store_option', true)->where('seller_id', $sellerId)->orderBy('sort_order')->get();
@@ -35,5 +43,5 @@ class SettingsActivitySnapshotService
         return null;
     }
 
-    private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => [(string)$row->id => (string)$row->{$field}])->all(); }
+    private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => ['id:'.$row->id => (string)$row->{$field}])->all(); }
 }

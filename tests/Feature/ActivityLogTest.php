@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Admin;
 use App\Models\AuditLog;
+use App\Models\HomepageNotice;
 use App\Models\Seller;
 use App\Models\SellerStaff;
 use App\Models\Order;
@@ -111,5 +112,19 @@ class ActivityLogTest extends TestCase
         $this->assertSame('settings.updated', $entry->action);
         $this->assertContains(['label' => 'Wallet rewards · Cashback Percent', 'from' => '2', 'to' => '3'], $entry->changes);
         $this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->assertJsonPath('entries.data.0.path', 'api/admin/wallet-rewards');
+    }
+
+    public function test_notice_reorder_records_a_readable_order_change(): void
+    {
+        $admin = Admin::create(['name' => 'Homepage editor', 'email' => 'activity-notices@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $first = HomepageNotice::create(['text' => 'First notice', 'enabled' => true, 'sort_order' => 0]);
+        $second = HomepageNotice::create(['text' => 'Second notice', 'enabled' => true, 'sort_order' => 1]);
+
+        $this->withToken($token)->postJson('/api/admin/homepage/notices/reorder', ['ids' => [$second->id, $first->id]])->assertOk();
+
+        $entry = AuditLog::query()->where('path', 'api/admin/homepage/notices/reorder')->latest('id')->firstOrFail();
+        $this->assertSame('Changed Homepage notices', $entry->summary);
+        $this->assertContains(['label' => 'Order', 'from' => 'First notice, Second notice', 'to' => 'Second notice, First notice'], $entry->changes);
     }
 }
