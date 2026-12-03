@@ -7,6 +7,7 @@ use App\Models\Seller;
 use App\Models\OrderItem;
 use App\Models\OrderStoreGroup;
 use App\Services\AuditLogService;
+use App\Services\SettingsActivitySnapshotService;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -26,13 +27,15 @@ class ActivityLogMiddleware
         $relatedBefore = $subject instanceof OrderStoreGroup
             ? $subject->items()->get(['id', 'product_name', 'variation_labels', 'fulfillment_status'])->keyBy('id')->map->getAttributes()->all()
             : [];
+        $settingsBefore = $write ? app(SettingsActivitySnapshotService::class)->capture($request) : null;
 
         $response = $next($request);
 
         $actor = $request->attributes->get('seller_staff') ?? $request->user();
         $isConsole = $actor instanceof Admin || $actor instanceof Seller || $request->attributes->has('seller_staff');
         if ($isConsole && $write && $response->getStatusCode() >= 200 && $response->getStatusCode() < 300 && ! $request->attributes->get('activity_logged')) {
-            app(AuditLogService::class)->recordAutomatic($request, $subject, $before, $relatedBefore);
+            if ($settingsBefore) app(AuditLogService::class)->recordSettings($request, $settingsBefore['label'], $settingsBefore['value'], app(SettingsActivitySnapshotService::class)->capture($request)['value'] ?? []);
+            else app(AuditLogService::class)->recordAutomatic($request, $subject, $before, $relatedBefore);
         }
 
         return $response;

@@ -43,7 +43,7 @@ class AuditLoggingTest extends TestCase
         $this->assertSame(3, AuditLog::count());
     }
 
-    public function test_activity_changes_use_related_names_and_omit_raw_json(): void
+    public function test_activity_changes_use_related_names_and_summarize_json(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'audit-names@example.test', 'password' => 'password123', 'role' => 'admin']);
         $seller = Seller::create(['seller_name' => 'Store owner', 'email' => 'audit-store@example.test', 'store_name' => 'Readable Store', 'store_slug' => 'readable-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
@@ -59,6 +59,6 @@ class AuditLoggingTest extends TestCase
 
         $changes = AuditLog::latest('id')->firstOrFail()->changes;
         $this->assertSame(['label' => 'Store', 'from' => 'NEXF Lifestyle', 'to' => 'Readable Store'], $changes[0]);
-        $this->assertCount(1, $changes);
+        $this->assertSame(['label' => 'Gallery', 'from' => null, 'to' => 'https://media.example.test/photo.jpg'], $changes[1]);
     }
 }

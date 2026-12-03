@@ -97,4 +97,19 @@ class ActivityLogTest extends TestCase
         $this->assertSame(['id' => null, 'name' => 'NEXF Lifestyle', 'house' => true], $entries[$houseEntry->id]['store']);
         $this->assertNull($entries[$siteEntry->id]['store']);
     }
+
+    public function test_settings_save_records_path_and_readable_before_after_values(): void
+    {
+        $admin = Admin::create(['name' => 'Rewards editor', 'email' => 'activity-settings@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $payload = ['cashback_enabled' => true, 'cashback_percent' => 2, 'cashback_min_order' => 100, 'cashback_max_amount' => 50, 'review_enabled' => true, 'review_amount' => 20, 'referral_enabled' => true, 'referral_amount' => 30];
+        $this->withToken($token)->postJson('/api/admin/wallet-rewards', $payload)->assertOk();
+        $payload['cashback_percent'] = 3;
+        $this->withToken($token)->postJson('/api/admin/wallet-rewards', $payload)->assertOk();
+
+        $entry = AuditLog::query()->where('path', 'api/admin/wallet-rewards')->latest('id')->firstOrFail();
+        $this->assertSame('settings.updated', $entry->action);
+        $this->assertContains(['label' => 'Wallet rewards · Cashback Percent', 'from' => '2', 'to' => '3'], $entry->changes);
+        $this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->assertJsonPath('entries.data.0.path', 'api/admin/wallet-rewards');
+    }
 }
