@@ -8,6 +8,8 @@ use App\Models\Seller;
 use App\Models\SellerStaff;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Product;
+use App\Models\ProductCategory;
 use App\Services\AuditLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -77,5 +79,22 @@ class ActivityLogTest extends TestCase
             ->assertJsonPath('entries.data.1.actor.name', 'Deleted account');
         $this->withToken($token)->getJson('/api/admin/activity-log?role=superadmin')->assertOk()
             ->assertJsonCount(1, 'entries.data')->assertJsonPath('entries.data.0.actor.name', 'Old log admin');
+    }
+
+    public function test_activity_entries_name_the_store_where_the_change_landed(): void
+    {
+        $admin = Admin::create(['name' => 'Owner', 'email' => 'activity-where@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $seller = Seller::create(['seller_name' => 'Acme owner', 'email' => 'activity-acme@example.test', 'store_name' => 'Acme Fashion', 'store_slug' => 'acme-fashion', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $category = ProductCategory::create(['name' => 'Activity locations', 'slug' => 'activity-locations']);
+        $houseProduct = Product::create(['category_id' => $category->id, 'name' => 'House item', 'slug' => 'activity-house-item', 'product_type' => 'simple', 'status' => 'active']);
+        $storeEntry = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $admin->id, 'actor_name' => $admin->name, 'actor_role' => 'admin', 'store_id' => $seller->id, 'store_name' => 'Stale name', 'area' => 'products', 'action' => 'product.updated', 'summary' => 'Edited Acme item', 'created_at' => now()]);
+        $houseEntry = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $admin->id, 'actor_name' => $admin->name, 'actor_role' => 'admin', 'area' => 'products', 'action' => 'product.updated', 'summary' => 'Edited house item', 'subject_type' => 'product', 'subject_id' => $houseProduct->id, 'created_at' => now()->subSecond()]);
+        $siteEntry = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $admin->id, 'actor_name' => $admin->name, 'actor_role' => 'admin', 'area' => 'settings', 'action' => 'homepage_notice.updated', 'summary' => 'Edited notice', 'created_at' => now()->subSeconds(2)]);
+
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $entries = collect($this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->json('entries.data'))->keyBy('id');
+        $this->assertSame(['id' => $seller->id, 'name' => 'Acme Fashion'], $entries[$storeEntry->id]['store']);
+        $this->assertSame(['id' => null, 'name' => 'NEXF Lifestyle', 'house' => true], $entries[$houseEntry->id]['store']);
+        $this->assertNull($entries[$siteEntry->id]['store']);
     }
 }
