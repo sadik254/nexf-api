@@ -52,8 +52,8 @@ class InitialSetupTest extends TestCase
             'address_area' => 'Not a Dhaka thana',
             'admin_password_confirmation' => 'different',
         ]))->assertRedirect('/setup')->assertSessionHasErrors([
-            'sku_prefix' => 'Use exactly 4 letters or digits.',
-            'address_area' => 'Select your thana from the list.',
+            'sku_prefix' => 'Choose a 4-letter SKU code, like ARSH.',
+            'address_area' => 'Select your thana.',
             'admin_password' => "Passwords don't match.",
         ]);
     }
@@ -64,6 +64,9 @@ class InitialSetupTest extends TestCase
             ->assertSee('Full name')
             ->assertSee('SKU code')
             ->assertSee('Area / Thana')
-            ->assertSee('Store logo');
+            ->assertSee('Store logo')
+            ->assertSee('name="store_email"', false)
+            ->assertSee('name="store_phone"', false)
+            ->assertDontSee('name="support_email"', false);
     }
 }

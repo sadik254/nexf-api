@@ -26,25 +26,25 @@
         @csrf
 
         <div class="field">
-            <label class="label" for="admin_name">Full name</label>
+            <label class="label" for="admin_name">Full name <span style="color:var(--primary-text)">*</span></label>
             <input class="input" id="admin_name" name="admin_name" value="{{ old('admin_name') }}" placeholder="Your full name" autocomplete="name" required {!! $invalid('admin_name') !!}>
             @error('admin_name')<p class="error" id="admin_name-error">{{ $message }}</p>@enderror
         </div>
 
         <div class="field">
-            <label class="label" for="admin_email">Your email address</label>
-            <input class="input" id="admin_email" type="email" name="admin_email" value="{{ old('admin_email') }}" placeholder="you@example.com" autocomplete="email" required {!! $invalid('admin_email') !!}>
+            <label class="label" for="admin_email">Your email address <span style="color:var(--primary-text)">*</span></label>
+            <input class="input" id="admin_email" type="email" name="admin_email" value="{{ old('admin_email') }}" placeholder="you@example.com" autocomplete="username" required {!! $invalid('admin_email') !!}>
             @error('admin_email')<p class="error" id="admin_email-error">{{ $message }}</p>@enderror
         </div>
 
         <div class="field">
-            <label class="label" for="admin_phone">Your mobile number</label>
+            <label class="label" for="admin_phone">Your mobile number <span style="color:var(--primary-text)">*</span></label>
             <input class="input" id="admin_phone" type="tel" name="admin_phone" value="{{ old('admin_phone') }}" placeholder="01700000000" autocomplete="tel" inputmode="numeric" maxlength="11" required {!! $invalid('admin_phone') !!}>
             @error('admin_phone')<p class="error" id="admin_phone-error">{{ $message }}</p>@enderror
         </div>
 
         <div class="field">
-            <label class="label" for="admin_password">Password</label>
+            <label class="label" for="admin_password">Password <span style="color:var(--primary-text)">*</span></label>
             <div class="password">
                 <input class="input" id="admin_password" type="password" name="admin_password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required
                     @if ($passwordError) aria-invalid="true" aria-describedby="admin_password-error" @endif>
@@ -57,7 +57,7 @@
         </div>
 
         <div class="field">
-            <label class="label" for="admin_password_confirmation">Confirm password</label>
+            <label class="label" for="admin_password_confirmation">Confirm password <span style="color:var(--primary-text)">*</span></label>
             <input class="input" id="admin_password_confirmation" type="password" name="admin_password_confirmation" placeholder="Re-enter your password" autocomplete="new-password" required
                 @if ($confirmError) aria-invalid="true" aria-describedby="admin_password_confirmation-error" @endif>
             @if ($confirmError)<p class="error" id="admin_password_confirmation-error">{{ $confirmError }}</p>@endif
@@ -65,31 +65,31 @@
 
         <div class="row-sku">
             <div class="field">
-                <label class="label" for="store_name">Store name</label>
+                <label class="label" for="store_name">Store name <span style="color:var(--primary-text)">*</span></label>
                 <input class="input" id="store_name" name="store_name" value="{{ old('store_name') }}" placeholder="e.g. Dhaka Threads" maxlength="255" required {!! $invalid('store_name') !!}>
                 @error('store_name')<p class="error" id="store_name-error">{{ $message }}</p>@enderror
             </div>
             <div class="field">
-                <label class="label" for="sku_prefix">SKU code</label>
+                <label class="label" for="sku_prefix">SKU code <span style="color:var(--primary-text)">*</span></label>
                 <input class="input mono" id="sku_prefix" name="sku_prefix" value="{{ old('sku_prefix') }}" placeholder="ARSH" maxlength="4" autocomplete="off" required {!! $invalid('sku_prefix') !!}>
                 @error('sku_prefix')<p class="error" id="sku_prefix-error">{{ $message }}</p>@enderror
             </div>
         </div>
 
         <div class="field">
-            <label class="label" for="support_email">Store email</label>
-            <input class="input" id="support_email" type="email" name="support_email" value="{{ old('support_email') }}" placeholder="support@yourstore.com" required {!! $invalid('support_email') !!}>
-            @error('support_email')<p class="error" id="support_email-error">{{ $message }}</p>@enderror
+            <label class="label" for="store_email">Store email <span style="color:var(--primary-text)">*</span></label>
+            <input class="input" id="store_email" type="email" name="store_email" value="{{ old('store_email') }}" placeholder="support@yourstore.com" autocomplete="email" required {!! $invalid('store_email') !!}>
+            @error('store_email')<p class="error" id="store_email-error">{{ $message }}</p>@enderror
         </div>
 
         <div class="field">
-            <label class="label" for="support_phone">Store mobile number</label>
-            <input class="input" id="support_phone" type="tel" name="support_phone" value="{{ old('support_phone') }}" placeholder="01700000000" inputmode="numeric" maxlength="11" required {!! $invalid('support_phone') !!}>
-            @error('support_phone')<p class="error" id="support_phone-error">{{ $message }}</p>@enderror
+            <label class="label" for="store_phone">Store mobile number <span style="color:var(--primary-text)">*</span></label>
+            <input class="input" id="store_phone" type="tel" name="store_phone" value="{{ old('store_phone') }}" placeholder="01700000000" autocomplete="tel" inputmode="numeric" maxlength="11" required {!! $invalid('store_phone') !!}>
+            @error('store_phone')<p class="error" id="store_phone-error">{{ $message }}</p>@enderror
         </div>
 
         <div class="field">
-            <label class="label" for="address_line">Store address</label>
+            <label class="label" for="address_line">Store address <span style="color:var(--primary-text)">*</span></label>
             <input class="input" id="address_line" name="address_line" value="{{ old('address_line') }}" placeholder="House 42, Road 11, Banani" required {!! $invalid('address_line') !!}>
             @error('address_line')<p class="error" id="address_line-error">{{ $message }}</p>@enderror
         </div>
@@ -97,22 +97,22 @@
         {{-- Each thana belongs to one district, so picking it fills District. --}}
         <div class="row-2">
             <div class="field">
-                <label class="label" for="area_search">Area / Thana</label>
+                <label class="label" for="area_trigger">Area / Thana <span style="color:var(--primary-text)">*</span></label>
                 <input type="hidden" name="address_area" id="address_area" value="{{ $oldArea }}">
-                <input class="input" id="area_search" list="thana_options" value="{{ $oldArea }}" placeholder="Select thana" autocomplete="off" required
-                    @if ($errors->has('address_area')) aria-invalid="true" aria-describedby="area_search-error" @endif>
-                <datalist id="thana_options"></datalist>
-                @error('address_area')<p class="error" id="area_search-error">{{ $message }}</p>@enderror
+                <div class="combo" data-combo="area">
+                    <button class="input combo-trigger" type="button" id="area_trigger" aria-haspopup="listbox" aria-expanded="false"><span>{{ $oldArea ?: 'Select thana' }}</span><span aria-hidden="true">⌄</span></button>
+                    <div class="combo-panel" hidden><input class="input combo-search" type="search" placeholder="Search thana" autocomplete="off"><div class="combo-options" role="listbox"></div></div>
+                </div>
+                @error('address_area')<p class="error" id="area_trigger-error">{{ $message }}</p>@enderror
             </div>
             <div class="field">
-                <label class="label" for="address_district">District</label>
-                <select class="input select" id="address_district" name="address_district" required {!! $invalid('address_district') !!}>
-                    <option value="" disabled @selected(!$oldDistrict)>Select district</option>
-                    @foreach ($areas['districts'] as $district)
-                        <option value="{{ $district }}" @selected($oldDistrict === $district)>{{ $district }}</option>
-                    @endforeach
-                </select>
-                @error('address_district')<p class="error" id="address_district-error">{{ $message }}</p>@enderror
+                <label class="label" for="district_trigger">District <span style="color:var(--primary-text)">*</span></label>
+                <input type="hidden" name="address_district" id="address_district" value="{{ $oldDistrict }}">
+                <div class="combo" data-combo="district">
+                    <button class="input combo-trigger" type="button" id="district_trigger" aria-haspopup="listbox" aria-expanded="false"><span>{{ $oldDistrict ?: 'Select district' }}</span><span aria-hidden="true">⌄</span></button>
+                    <div class="combo-panel" hidden><input class="input combo-search" type="search" placeholder="Search district" autocomplete="off"><div class="combo-options" role="listbox"></div></div>
+                </div>
+                @error('address_district')<p class="error" id="district_trigger-error">{{ $message }}</p>@enderror
             </div>
         </div>
 
@@ -141,38 +141,45 @@
         const sku = document.getElementById('sku_prefix');
         sku.addEventListener('input', () => { sku.value = sku.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });
 
-        // Area / Thana: search every thana as "Thana, District"; the chosen district's thanas come first.
-        const areaSearch = document.getElementById('area_search');
+        const normalizePhone = (value) => {
+            const bangla = '০১২৩৪৫৬৭৮৯';
+            value = [...value].map((char) => bangla.includes(char) ? String(bangla.indexOf(char)) : char).join('');
+            value = value.replace(/^\+?880/, '').replace(/\D/g, '');
+            return value.slice(0, 11);
+        };
+        document.querySelectorAll('#admin_phone, #store_phone').forEach((input) => input.addEventListener('input', () => { input.value = normalizePhone(input.value); }));
+
+        // Searchable, keyboard-friendly district and thana lists. A thana carries its district.
         const area = document.getElementById('address_area');
         const district = document.getElementById('address_district');
-        const list = document.getElementById('thana_options');
-        const fillThanas = () => {
-            const mine = district.value;
-            const rows = Object.entries(THANAS).sort(([a], [b]) => (a === mine ? -1 : b === mine ? 1 : 0));
-            list.replaceChildren(...rows.flatMap(([d, ts]) => ts.map((t) => new Option(`${t}, ${d}`))));
-        };
         const clearError = (el) => {
             el.removeAttribute('aria-invalid');
             document.getElementById(el.id + '-error')?.remove();
         };
-        areaSearch.addEventListener('input', () => {
-            const [t, d] = areaSearch.value.split(', ');
-            if (d && THANAS[d]?.includes(t)) {
-                area.value = t;
-                areaSearch.value = t;
-                district.value = d;
-                clearError(district);
-                fillThanas();
-            } else {
-                area.value = '';
-            }
-        });
-        district.addEventListener('change', () => {
-            // A thana from another district no longer applies.
-            if (!THANAS[district.value]?.includes(area.value)) { area.value = ''; areaSearch.value = ''; }
-            fillThanas();
-        });
-        fillThanas();
+        const setupCombo = (kind) => {
+            const wrap = document.querySelector(`[data-combo="${kind}"]`), trigger = wrap.querySelector('.combo-trigger'), text = trigger.firstElementChild;
+            const panel = wrap.querySelector('.combo-panel'), search = wrap.querySelector('.combo-search'), options = wrap.querySelector('.combo-options');
+            let active = -1, rows = [];
+            const close = () => { panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); active = -1; };
+            const choose = (row) => {
+                if (kind === 'district') {
+                    district.value = row.district; text.textContent = row.district;
+                    if (!THANAS[row.district]?.includes(area.value)) { area.value = ''; document.querySelector('#area_trigger span').textContent = 'Select thana'; }
+                } else { area.value = row.area; district.value = row.district; text.textContent = row.area; document.querySelector('#district_trigger span').textContent = row.district; }
+                clearError(trigger); close(); trigger.focus();
+            };
+            const render = () => {
+                const needle = search.value.trim().toLowerCase();
+                rows = kind === 'district' ? @json($areas['districts']).map((value) => ({ district: value })) : Object.entries(THANAS).flatMap(([d, thanas]) => thanas.map((t) => ({ area: t, district: d }))).sort((a, b) => (a.district === district.value ? -1 : b.district === district.value ? 1 : 0));
+                rows = rows.filter((row) => `${row.area ?? ''} ${row.district}`.toLowerCase().includes(needle)); active = rows.length ? 0 : -1;
+                options.replaceChildren(...rows.map((row, index) => { const option = document.createElement('button'); option.type = 'button'; option.className = 'combo-option'; option.setAttribute('role', 'option'); option.setAttribute('aria-selected', index === active ? 'true' : 'false'); option.innerHTML = kind === 'district' ? row.district : `${row.area}<small>${row.district}</small>`; option.addEventListener('click', () => choose(row)); return option; }));
+            };
+            trigger.addEventListener('click', () => { const open = panel.hidden; document.querySelectorAll('.combo-panel').forEach((node) => node.hidden = true); if (open) { panel.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.value = ''; render(); search.focus(); } else close(); });
+            search.addEventListener('input', render);
+            search.addEventListener('keydown', (event) => { if (event.key === 'Escape') { close(); trigger.focus(); } if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); active = Math.max(0, Math.min(rows.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))); [...options.children].forEach((node, index) => node.setAttribute('aria-selected', index === active ? 'true' : 'false')); } if (event.key === 'Enter' && rows[active]) { event.preventDefault(); choose(rows[active]); } });
+        };
+        setupCombo('area'); setupCombo('district');
+        document.addEventListener('click', (event) => { if (!event.target.closest('.combo')) document.querySelectorAll('.combo-panel').forEach((panel) => panel.hidden = true); });
 
         // Logo picker: drop or Upload fills the hidden file input, then a preview tile replaces the drop area.
         document.querySelectorAll('[data-upload]').forEach((field) => {
@@ -217,6 +224,26 @@
         });
         document.querySelector('form').addEventListener('change', (e) => {
             if (e.target.getAttribute('aria-invalid') === 'true') clearError(e.target);
+        });
+
+        const form = document.querySelector('form');
+        const clientError = (id, message) => {
+            const input = document.getElementById(id), field = input.closest('.field');
+            input.setAttribute('aria-invalid', 'true'); document.getElementById(`${id}-error`)?.remove();
+            const node = document.createElement('p'); node.className = 'error'; node.id = `${id}-error`; node.textContent = message; field.append(node); return input;
+        };
+        form.addEventListener('submit', (event) => {
+            const checks = [
+                ['admin_name', 'Enter your full name.'], ['admin_email', 'Enter your email address.'], ['admin_phone', 'Enter your mobile number.'], ['admin_password', 'Create a password.'], ['admin_password_confirmation', 'Re-enter your password.'], ['store_name', "Enter your store's name."], ['sku_prefix', 'Choose a 4-letter SKU code, like ARSH.'], ['store_email', "Enter your store's email address."], ['store_phone', "Enter your store's mobile number."], ['address_line', "Enter your store's street address."],
+            ];
+            let first = null; checks.forEach(([id, message]) => { const input = document.getElementById(id); if (!input.value.trim()) first ??= clientError(id, message); });
+            if (!district.value) first ??= clientError('district_trigger', 'Select your district.');
+            if (!area.value) first ??= clientError('area_trigger', 'Select your thana.');
+            if (document.getElementById('admin_email').value && !/^\S+@\S+\.\S+$/.test(document.getElementById('admin_email').value)) first ??= clientError('admin_email', 'Enter an email address like you@example.com.');
+            if (document.getElementById('store_email').value && !/^\S+@\S+\.\S+$/.test(document.getElementById('store_email').value)) first ??= clientError('store_email', 'Enter an email address like you@example.com.');
+            ['admin_phone', 'store_phone'].forEach((id) => { if (document.getElementById(id).value && !/^01[3-9][0-9]{8}$/.test(document.getElementById(id).value)) first ??= clientError(id, 'Enter an 11-digit number starting with 01.'); });
+            if (document.getElementById('admin_password').value && document.getElementById('admin_password').value !== document.getElementById('admin_password_confirmation').value) first ??= clientError('admin_password_confirmation', "Passwords don't match.");
+            if (first) { event.preventDefault(); first.focus(); }
         });
 
         document.querySelector('[aria-invalid=true], .drop.invalid [data-pick]')?.focus();

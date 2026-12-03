@@ -20,7 +20,7 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         /* Same tokens as src/app/globals.css. */
         :root {
@@ -38,7 +38,7 @@
             --border: oklch(0.929 0.013 255.508);
             --input: oklch(0.929 0.013 255.508);
             --ring: oklch(0.704 0.04 256.788);
-            --radius: 0.45rem;
+            --radius: 0.625rem;
             --glow-1: oklch(0.581 0.230 259.7 / 5%);
             --glow-2: oklch(0.746 0.16 232.661 / 10%);
             --glow-3: oklch(0.702 0.183 293.541 / 10%);
@@ -63,7 +63,7 @@
         *, *::before, *::after { box-sizing: border-box; }
         body {
             margin: 0; background: var(--background); color: var(--foreground);
-            font-family: Inter, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+            font-family: Geist, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
         }
         svg { display: block; }
         [hidden] { display: none !important; }
@@ -73,10 +73,13 @@
         .glow-2 { top: 25%; right: -7rem; width: 26rem; height: 26rem; background: var(--glow-2); }
         .glow-3 { bottom: -9rem; left: 33%; width: 28rem; height: 28rem; background: var(--glow-3); }
         header, main, footer { position: relative; z-index: 1; }
-        .topbar { display: flex; align-items: center; justify-content: space-between; height: 64px; max-width: 1400px; margin: 0 auto; width: 100%; padding: 0 1rem; }
+        .topbar { display: flex; align-items: center; justify-content: space-between; height: 56px; max-width: 1400px; margin: 0 auto; width: 100%; padding: 0 1rem; }
+        @media (min-width: 640px) { .topbar { height: 64px; } }
         @media (min-width: 640px) { .topbar { padding: 0 1.5rem; } }
         @media (min-width: 1024px) { .topbar { padding: 0 2rem; } }
         .topbar .logo svg { width: 92px; height: auto; }
+        .back-wide { display: none; }
+        @media (min-width: 640px) { .back-short { display: none; } .back-wide { display: inline; } }
         main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 20px; }
         .wrap { width: 100%; max-width: 440px; animation: rise .4s cubic-bezier(.22,1,.36,1) both; }
         @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
@@ -145,6 +148,14 @@
         }
         select.input:invalid { color: color-mix(in oklab, var(--muted-foreground) 50%, transparent); }
         select.input option { color: var(--foreground); background: var(--card); }
+        .combo { position: relative; }
+        .combo-trigger { display:flex; align-items:center; justify-content:space-between; text-align:left; cursor:pointer; }
+        .combo-panel { position:absolute; z-index:10; top:calc(100% + 6px); left:0; right:0; padding:6px; background:var(--card); border:1px solid var(--border); border-radius:var(--radius); box-shadow:0 12px 28px #00000026; }
+        .combo-search { margin-bottom:6px; }
+        .combo-options { max-height:220px; overflow:auto; }
+        .combo-option { width:100%; display:flex; justify-content:space-between; gap:8px; padding:8px; border:0; border-radius:calc(var(--radius) - 2px); background:transparent; color:var(--foreground); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+        .combo-option:hover, .combo-option[aria-selected=true] { background:var(--muted); }
+        .combo-option small { color:var(--muted-foreground); white-space:nowrap; }
         .password { position: relative; }
         .password .input { padding-right: 40px; }
         .reveal {
@@ -208,7 +219,7 @@
                 @if ($siteUrl)
                     <a class="btn btn-outline btn-sm" href="{{ $siteUrl }}">
                         <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-                        Back to site
+                        <span class="back-short">Back</span><span class="back-wide">Back to site</span>
                     </a>
                 @endif
             </div>
