@@ -26,30 +26,30 @@ class SiteInfoController extends Controller
         $admin = $request->user();
         abort_unless($admin instanceof Admin, 403);
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:150'],
-            'blurb' => ['required', 'string', 'max:2000'],
-            'address' => ['required', 'string', 'max:300'],
-            'helpline' => ['required', 'string', 'max:60'],
-            'email' => ['required', 'email', 'max:150'],
-            'hours' => ['required', 'string', 'max:150'],
-            'copyright' => ['required', 'string', 'max:200'],
+            'name' => ['nullable', 'string', 'max:150'],
+            'blurb' => ['nullable', 'string', 'max:2000'],
+            'address' => ['nullable', 'string', 'max:300'],
+            'helpline' => ['nullable', 'string', 'max:60'],
+            'email' => ['nullable', 'email', 'max:150'],
+            'hours' => ['nullable', 'string', 'max:150'],
+            'copyright' => ['nullable', 'string', 'max:200'],
             'contactTitle' => ['required', 'string', 'max:80'],
             'locatorLabel' => ['required', 'string', 'max:80'],
-            'locatorHref' => ['required', 'string', 'max:500'],
+            'locatorHref' => ['nullable', 'string', 'max:500'],
             'helplineLabel' => ['required', 'string', 'max:80'],
-            'socials' => ['required', 'array', 'max:12'],
+            'socials' => ['present', 'array', 'max:12'],
             'socials.*.id' => ['required', 'string', 'max:40', 'distinct'],
             'socials.*.platform' => ['required', Rule::in(['facebook', 'instagram', 'youtube', 'linkedin', 'tiktok', 'x', 'whatsapp', 'messenger', 'telegram', 'pinterest', 'threads'])],
             'socials.*.href' => ['nullable', 'string', 'max:500'],
             'socials.*.enabled' => ['required', 'boolean'],
-            'supportButtons' => ['required', 'array', 'max:3'],
+            'supportButtons' => ['present', 'array', 'max:3'],
             'supportButtons.*.id' => ['required', Rule::in(['call', 'messenger', 'whatsapp']), 'distinct'],
             'supportButtons.*.href' => ['nullable', 'string', 'max:500'],
             'supportButtons.*.enabled' => ['required', 'boolean'],
-            'footerColumns' => ['required', 'array', 'max:6'],
+            'footerColumns' => ['present', 'array', 'max:6'],
             'footerColumns.*.id' => ['required', 'string', 'max:40', 'distinct'],
             'footerColumns.*.title' => ['required', 'string', 'max:80'],
-            'footerColumns.*.links' => ['required', 'array', 'max:20'],
+            'footerColumns.*.links' => ['present', 'array', 'max:20'],
             'footerColumns.*.links.*.label' => ['required', 'string', 'max:100'],
             'footerColumns.*.links.*.href' => ['required', 'string', 'max:500'],
         ]);
@@ -58,8 +58,8 @@ class SiteInfoController extends Controller
             if ($social['enabled'] && empty($social['href'])) {
                 throw ValidationException::withMessages(["socials.{$index}.href" => 'An enabled social icon needs a link.']);
             }
-            if (!empty($social['href']) && !preg_match('~^https?://[^\\s]+$~i', $social['href'])) {
-                throw ValidationException::withMessages(["socials.{$index}.href" => 'Use a full HTTP or HTTPS link.']);
+            if (!empty($social['href']) && !preg_match('~^(https?://[^\\s]+|mailto:[^\\s]+|tel:[^\\s]+)$~i', $social['href'])) {
+                throw ValidationException::withMessages(["socials.{$index}.href" => 'Use a full HTTP or HTTPS link, email, or phone link.']);
             }
         }
         foreach ($data['supportButtons'] as $index => $button) {
@@ -78,8 +78,11 @@ class SiteInfoController extends Controller
                 }
             }
         }
-        if (!$this->safeHref($data['locatorHref'])) {
+        if (!empty($data['locatorHref']) && !$this->safeHref($data['locatorHref'])) {
             throw ValidationException::withMessages(['locatorHref' => 'Use an internal path or an HTTP or HTTPS link.']);
+        }
+        foreach (['name', 'blurb', 'address', 'helpline', 'email', 'hours', 'copyright', 'locatorHref'] as $field) {
+            $data[$field] = (string) ($data[$field] ?? '');
         }
         SiteSetting::updateOrCreate(['key' => 'footer'], ['payload' => $data]);
         return $this->show();
