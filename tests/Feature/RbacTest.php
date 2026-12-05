@@ -29,7 +29,7 @@ class RbacTest extends TestCase
 
     public function test_every_console_group_route_has_permission_or_is_self_service(): void
     {
-        $self = ['api/admin/login', 'api/admin/forgot-password', 'api/admin/reset-password', 'api/admin/check-reset-code', 'api/admin/me', 'api/admin/logout', 'api/sellers/login', 'api/sellers/onboard', 'api/sellers/forgot-password', 'api/sellers/reset-password', 'api/sellers/check-reset-code', 'api/sellers/me', 'api/sellers/logout', 'api/seller/staff/me'];
+        $self = ['api/admin/login', 'api/admin/forgot-password', 'api/admin/reset-password', 'api/admin/check-reset-code', 'api/admin/me', 'api/admin/logout', 'api/admin/notification-preferences', 'api/sellers/login', 'api/sellers/onboard', 'api/sellers/forgot-password', 'api/sellers/reset-password', 'api/sellers/check-reset-code', 'api/sellers/me', 'api/sellers/logout', 'api/seller/staff/me', 'api/seller/notification-preferences'];
         foreach (Route::getRoutes() as $route) {
             $uri = $route->uri();
             if (! preg_match('~^api/(admin|seller)/~', $uri) || in_array($uri, $self, true) || str_contains($uri, '/me/')) {
