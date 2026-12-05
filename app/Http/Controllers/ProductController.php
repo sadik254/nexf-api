@@ -9,6 +9,7 @@ use App\Models\ProductLot;
 use App\Models\ProductLotMovement;
 use App\Services\RestockAlertService;
 use App\Models\Seller;
+use App\Models\SellerStaff;
 use App\Models\SizeChart;
 use App\Services\SizeChartAccessService;
 use App\Models\MediaAsset;
@@ -102,7 +103,7 @@ class ProductController extends Controller
     public function show(Product $product, Request $request): JsonResponse
     {
         $this->authorizeProductRead($product, $request->user());
-        return response()->json($this->redactProductPayload($this->productForEditor($product), $request));
+        return response()->json($this->redactProductPayload($this->productForEditor($product, $request->user()), $request));
     }
 
     public function showSellerProductForAdmin(Seller $seller, Product $product, Request $request): JsonResponse
@@ -117,10 +118,10 @@ class ProductController extends Controller
             return response()->json(['message' => 'Product does not belong to seller.'], 422);
         }
 
-        return response()->json($this->redactProductPayload($this->productForEditor($product), $request));
+        return response()->json($this->redactProductPayload($this->productForEditor($product, $request->user()), $request));
     }
 
-    private function productForEditor(Product $product): array
+    private function productForEditor(Product $product, $viewer): array
     {
         $product->load(['category', 'brand', 'tags', 'seller', 'variations', 'bundles.items', 'categoryPlacements.category.parent']);
         $videoThumbnails = $this->videoThumbnailService->forProducts([$product]);
@@ -129,6 +130,8 @@ class ProductController extends Controller
                 fn ($query) => $query->whereIn('variation_id', $product->variations->pluck('id')),
                 fn ($query) => $query->where('product_id', $product->id)->whereNull('variation_id'))
             ->where('quantity_remaining', '>', 0)->orderByRaw('received_at is null')->orderBy('received_at')->orderBy('id')->first();
+        $this->attachCreators(collect([$product]), $viewer);
+
         return array_merge($product->toArray(), [
             'video_thumbnails' => $this->videoThumbnailsFor($product, $videoThumbnails),
             'current_buying_price' => $costLot?->buying_price,
@@ -313,6 +316,8 @@ class ProductController extends Controller
             $product = Product::create([
                 'seller_id' => $actor instanceof Seller ? $actor->id : ($data['seller_id'] ?? null),
                 'created_by_admin_id' => $actor instanceof Admin ? $actor->id : null,
+                'created_by_type' => $auditActor instanceof Admin ? 'admin' : ($auditActor instanceof SellerStaff ? 'seller_staff' : 'seller'),
+                'created_by_id' => $auditActor->id,
                 'category_id' => $data['category_id'],
                 'brand_id' => $data['brand_id'] ?? null,
                 'name' => $data['name'],
@@ -378,9 +383,12 @@ class ProductController extends Controller
 
         if (!empty($data['tag_ids'])) $product->tags()->sync($data['tag_ids']);
 
+        $product->load(['bundles.items', 'categoryPlacements.category.parent']);
+        $this->attachCreators(collect([$product]), $actor);
+
         return response()->json([
             'message' => 'Product created successfully.',
-            'product' => $product->load(['bundles.items', 'categoryPlacements.category.parent']),
+            'product' => $product,
         ], 201);
     }
 
@@ -614,9 +622,12 @@ class ProductController extends Controller
         $this->syncCategoryPlacements($product, $placements, $finalCategoryId, $thumbnailUrl, $galleryUrls, $oldVideos, $videoUrls);
         });
 
+        $product->load(['brand', 'tags', 'bundles.items', 'categoryPlacements.category.parent']);
+        $this->attachCreators(collect([$product]), $request->user());
+
         return response()->json([
             'message' => 'Product updated successfully.',
-            'product' => $this->redactProductPayload($product->load(['brand', 'tags', 'bundles.items', 'categoryPlacements.category.parent'])->toArray(), $request),
+            'product' => $this->redactProductPayload($product->toArray(), $request),
         ]);
     }
 
@@ -819,6 +830,7 @@ class ProductController extends Controller
         if ($request->filled('status')) $query->where('status', $request->query('status'));
         if ($request->filled('stock')) $query->whereRaw($this->stockFilterSql((string) $request->query('stock')));
         $page = $query->paginate($perPage);
+        $this->attachCreators($page->getCollection(), $request->user());
         $page->getCollection()->each(fn (Product $product) => $product->setAttribute('available_quantity', $product->product_type === 'simple'
             ? (int) ($product->direct_stock ?? 0)
             : (int) $product->variations->sum('stock')));
@@ -839,6 +851,68 @@ class ProductController extends Controller
         unset($product['default_buying_price'], $product['current_buying_price'], $product['profit_total']);
         foreach ($product['variations'] ?? [] as $key => $variation) unset($product['variations'][$key]['default_buying_price'], $product['variations'][$key]['buying_price']);
         return $product;
+    }
+
+    /** Add a safely scoped creator shape without leaking another store's staff. */
+    private function attachCreators($products, $viewer): void
+    {
+        $products = collect($products);
+        $references = $products->map(function (Product $product): array {
+            $type = $product->created_by_type;
+            $id = $product->created_by_id;
+            if (! $type && $product->created_by_admin_id) {
+                $type = 'admin';
+                $id = $product->created_by_admin_id;
+            }
+            return ['type' => $type, 'id' => $id];
+        });
+
+        $idsFor = fn (string $type) => $references->where('type', $type)->pluck('id')->filter()->unique()->values();
+        $creators = [
+            'admin' => Admin::query()->whereIn('id', $idsFor('admin'))->get(['id', 'name', 'role'])->keyBy('id'),
+            'seller' => Seller::query()->whereIn('id', $idsFor('seller'))->get(['id', 'seller_name'])->keyBy('id'),
+            'seller_staff' => SellerStaff::query()->whereIn('id', $idsFor('seller_staff'))->get(['id', 'seller_id', 'name'])->keyBy('id'),
+        ];
+
+        $products->each(function (Product $product) use ($viewer, $creators): void {
+            $type = $product->created_by_type;
+            $id = $product->created_by_id;
+            if (! $type && $product->created_by_admin_id) {
+                $type = 'admin';
+                $id = $product->created_by_admin_id;
+            }
+            if (! $type || ! $id) {
+                $product->setAttribute('created_by', null);
+                return;
+            }
+
+            if ($viewer instanceof Seller) {
+                if ($type === 'admin') {
+                    $product->setAttribute('created_by', ['id' => null, 'name' => 'NEXF', 'role' => 'admin']);
+                    return;
+                }
+                if ($type === 'seller' && (int) $id === (int) $viewer->id) {
+                    $creator = $creators['seller']->get($id);
+                    $product->setAttribute('created_by', $creator ? ['id' => $creator->id, 'name' => $creator->seller_name, 'role' => 'seller'] : null);
+                    return;
+                }
+                if ($type === 'seller_staff') {
+                    $creator = $creators['seller_staff']->get($id);
+                    $product->setAttribute('created_by', $creator && (int) $creator->seller_id === (int) $viewer->id ? ['id' => $creator->id, 'name' => $creator->name, 'role' => 'seller_staff'] : null);
+                    return;
+                }
+                $product->setAttribute('created_by', null);
+                return;
+            }
+
+            $creator = $creators[$type]->get($id) ?? null;
+            $product->setAttribute('created_by', match ($type) {
+                'admin' => $creator ? ['id' => $creator->id, 'name' => $creator->name, 'role' => $creator->role] : null,
+                'seller' => $creator ? ['id' => $creator->id, 'name' => $creator->seller_name, 'role' => 'seller'] : null,
+                'seller_staff' => $creator ? ['id' => $creator->id, 'name' => $creator->name, 'role' => 'seller_staff'] : null,
+                default => null,
+            });
+        });
     }
 
     /** @param array<string, float> $videoThumbnails */

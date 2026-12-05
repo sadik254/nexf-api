@@ -18,6 +18,8 @@ class Product extends Model
         'seller_id',
         'owner_unassigned',
         'created_by_admin_id',
+        'created_by_type',
+        'created_by_id',
         'category_id',
         'brand_id',
         'name',
