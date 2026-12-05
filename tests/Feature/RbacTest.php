@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\Customer;
 use App\Models\RolePermission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -71,10 +72,15 @@ class RbacTest extends TestCase
         $this->assertContains('orders.manage', $staff->permissions());
         $this->assertContains('payments.view', $staff->permissions());
         $this->assertContains('payments.confirm', $staff->permissions());
+        $this->assertContains('customers.lookup', $staff->permissions());
         $this->assertNotContains('customers.view', $staff->permissions());
         $this->assertNotContains('store_layout.edit', $staff->permissions());
         $this->assertNotContains('delivery_charges.edit', $staff->permissions());
         $this->withToken($token)->getJson('/api/admin/customers')->assertForbidden();
+        $customer = Customer::create(['name' => 'Lookup buyer', 'email' => 'house-staff-lookup@example.test', 'phone' => '01712345678', 'password' => 'password123']);
+        $customer->forceFill(['email_verified_at' => now()])->save();
+        $this->withToken($token)->getJson('/api/admin/customers/lookup?phone=01712345678')
+            ->assertOk()->assertJsonPath('data.0.id', $customer->id);
         $this->withToken($token)->getJson('/api/admin/me')->assertOk()
             ->assertJsonPath('role', 'staff')
             ->assertJsonPath('store_id', null);

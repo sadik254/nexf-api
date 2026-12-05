@@ -423,9 +423,9 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/brands', [CatalogTermController::class, 'storeBrand'])->middleware('perm:taxonomy.manage');
     Route::post('/brands/{brand}', [CatalogTermController::class, 'updateBrand'])->middleware('perm:taxonomy.manage');
     Route::post('/brands/{brand}/delete', [CatalogTermController::class, 'deleteBrand'])->middleware('perm:taxonomy.manage');
-    Route::post('/product-tags', [CatalogTermController::class, 'storeProductTag'])->middleware('perm:taxonomy.manage');
-    Route::post('/product-brands', [CatalogTermController::class, 'storeProductBrand'])->middleware('perm:taxonomy.manage');
-    Route::post('/product-category-options', [ProductCategoryController::class, 'storeProductCategory'])->middleware('perm:taxonomy.manage');
+    Route::post('/product-tags', [CatalogTermController::class, 'storeProductTag'])->middleware('perm:products.edit');
+    Route::post('/product-brands', [CatalogTermController::class, 'storeProductBrand'])->middleware('perm:products.edit');
+    Route::post('/product-category-options', [ProductCategoryController::class, 'storeProductCategory'])->middleware('perm:products.edit');
     Route::get('/tags', [CatalogTermController::class, 'tags'])->middleware('perm:taxonomy.manage');
     Route::post('/tags', [CatalogTermController::class, 'storeTag'])->middleware('perm:taxonomy.manage');
     Route::post('/tags/{tag}', [CatalogTermController::class, 'updateTag'])->middleware('perm:taxonomy.manage');
@@ -563,9 +563,9 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::get('/store-layout', [StoreLayoutController::class, 'sellerShow'])->middleware('perm:store_layout.edit');
     Route::post('/store-layout', [StoreLayoutController::class, 'sellerSave'])->middleware('perm:store_layout.edit');
     Route::post('/promotions/{promotion}/delete', [SellerPromotionController::class, 'sellerDestroy'])->middleware('perm:products.delete');
-    Route::post('/product-tags', [CatalogTermController::class, 'storeProductTag'])->middleware('perm:taxonomy.manage');
-    Route::post('/product-brands', [CatalogTermController::class, 'storeProductBrand'])->middleware('perm:taxonomy.manage');
-    Route::post('/product-category-options', [ProductCategoryController::class, 'storeProductCategory'])->middleware('perm:taxonomy.manage');
+    Route::post('/product-tags', [CatalogTermController::class, 'storeProductTag'])->middleware('perm:products.edit');
+    Route::post('/product-brands', [CatalogTermController::class, 'storeProductBrand'])->middleware('perm:products.edit');
+    Route::post('/product-category-options', [ProductCategoryController::class, 'storeProductCategory'])->middleware('perm:products.edit');
     Route::get('/support-tickets', [SupportTicketController::class, 'index'])->middleware('perm:support.reply');
     Route::post('/support-tickets', [SupportTicketController::class, 'storeConsole'])->middleware('perm:support.reply');
     Route::get('/support-tickets/{ticket}', [SupportTicketController::class, 'show'])->middleware('perm:support.reply');

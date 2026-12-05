@@ -57,7 +57,7 @@ class Admin extends Authenticatable
         $permissions = $this->inheritedPermissions();
 
         return $this->role === 'staff'
-            ? array_values(array_unique([...$permissions, 'payments.view', 'payments.confirm']))
+            ? array_values(array_unique([...$permissions, 'payments.view', 'payments.confirm', 'customers.lookup']))
             : $permissions;
     }
 
