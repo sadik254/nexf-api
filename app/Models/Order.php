@@ -18,6 +18,7 @@ class Order extends Model
         'order_number',
         'customer_id',
         'created_by_admin_id',
+        'placed_in',
         'reseller_id',
         'payment_method_id',
         'shipping_method_id',
@@ -119,6 +120,11 @@ class Order extends Model
         return $this->belongsTo(Customer::class);
     }
     public function createdBy(): BelongsTo { return $this->belongsTo(Admin::class, 'created_by_admin_id'); }
+    /** Website orders have no console actor; legacy console orders keep the creator fallback. */
+    protected function placedIn(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::get(fn ($value) => $value ?: ($this->created_by_admin_id ? 'console' : 'web'));
+    }
     public function reseller(): BelongsTo { return $this->belongsTo(Reseller::class); }
 
     public function items(): HasMany

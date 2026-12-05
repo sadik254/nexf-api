@@ -1684,6 +1684,7 @@ class OrderController extends Controller
                 'order_number' => $this->generateOrderNumber($exchangeReturn ? 'EXC' : 'NEXF'),
                 'customer_id' => $customer?->id,
                 'created_by_admin_id' => $actor instanceof Admin ? $actor->id : null,
+                'placed_in' => $isAdminOrder ? 'console' : 'web',
                 'reseller_id' => $customer?->reseller_id,
                 'reseller_commission_rate' => $customer?->reseller?->commission_rate,
                 'reseller_monthly_target' => $customer?->reseller?->monthly_target,
