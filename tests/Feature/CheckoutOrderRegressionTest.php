@@ -98,7 +98,7 @@ class CheckoutOrderRegressionTest extends TestCase
 
         $this->withToken($token)->postJson('/api/admin/orders', $this->payload($product, $payment, $inside) + [
             'shipping_name' => 'Blocked Buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka',
-        ])->assertCreated();
+        ])->assertCreated()->assertJsonPath('order.placed_in', 'console');
     }
 
     public function test_console_created_order_has_one_linked_compact_activity_entry(): void
@@ -133,7 +133,8 @@ class CheckoutOrderRegressionTest extends TestCase
             ->assertJsonCount(2, 'applied_discounts')
             ->assertJsonPath('discount_total', 30);
         $this->withToken($token)->postJson('/api/customers/orders', $payload + ['shipping_name' => 'Buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka'])->assertCreated()
-            ->assertJsonPath('order.discount_total', '30.00');
+            ->assertJsonPath('order.discount_total', '30.00')
+            ->assertJsonPath('order.placed_in', 'web');
         $this->assertDatabaseCount('coupon_redemptions', 2);
     }
 
@@ -145,7 +146,7 @@ class CheckoutOrderRegressionTest extends TestCase
         Coupon::create(['code' => 'ONCE-GUEST', 'is_active' => true, 'per_customer_limit' => 1, 'discount_type' => 'fixed', 'discount_value' => 10]);
         $payload = $this->payload($product, $payment, $inside) + ['coupon_code' => 'ONCE-GUEST', 'shipping_name' => 'Guest', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka', 'turnstile_token' => 'verified'];
 
-        $this->postJson('/api/guest/orders', $payload)->assertCreated();
+        $this->postJson('/api/guest/orders', $payload)->assertCreated()->assertJsonPath('order.placed_in', 'web');
         $this->postJson('/api/guest/orders/preview', $payload)
             ->assertUnprocessable()->assertJsonValidationErrors('coupon_code');
     }

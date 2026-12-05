@@ -1651,7 +1651,7 @@ class OrderController extends Controller
         $preview = $this->checkout->preview($customer, $data);
 
         $forceIndividualSellerId = $request->attributes->get('force_individual_seller_shipping');
-        $order = DB::transaction(function () use ($customer, $actor, $isGuestOrder, $data, $preview, $exchangeReturn, $forceIndividualSellerId) {
+        $order = DB::transaction(function () use ($customer, $actor, $isGuestOrder, $isAdminOrder, $data, $preview, $exchangeReturn, $forceIndividualSellerId) {
             $paymentMethod = PaymentMethod::query()->active()->find($data['payment_method_id']);
             if (! $paymentMethod) {
                 throw ValidationException::withMessages([
