@@ -328,7 +328,7 @@ Route::prefix('sellers')->group(function () {
         $seller = $request->user();
         $staff = $request->attributes->get('seller_staff');
         $actor = $staff ?: $seller;
-        $seller->setAttribute('role', $actor->rbacRole())->setAttribute('store_id', $seller->id)->setAttribute('permissions', $actor->permissions())->setAttribute('staff', $staff);
+        $seller->setAttribute('role', $actor->rbacRole())->setAttribute('store_id', $seller->id)->setAttribute('permissions', $actor->permissions())->setAttribute('staff', $staff?->only(['id', 'name', 'email', 'phone', 'image', 'status']));
 
         return response()->json($seller);
     });

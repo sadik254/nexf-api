@@ -320,7 +320,7 @@ class SellerController extends Controller
         $seller->setAttribute('role', $actor->rbacRole());
         $seller->setAttribute('store_id', $seller->id);
         $seller->setAttribute('permissions', $actor->permissions());
-        $seller->setAttribute('staff', $staff);
+        $seller->setAttribute('staff', $staff?->only(['id', 'name', 'email', 'phone', 'image', 'status']));
 
         return response()->json([
             'token' => $token->plainTextToken,
