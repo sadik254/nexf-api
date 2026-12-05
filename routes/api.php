@@ -471,13 +471,14 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/homepage/banners/reorder', [HomepageBannerController::class, 'reorder'])->middleware('perm:storefront.edit');
     Route::post('/homepage/banners/{homepageBanner}', [HomepageBannerController::class, 'update'])->middleware('perm:storefront.edit');
     Route::post('/homepage/banners/{homepageBanner}/delete', [HomepageBannerController::class, 'destroy'])->middleware('perm:storefront.edit');
-    Route::get('/product-reviews', [ProductEngagementController::class, 'reviewsForAdmin'])->middleware('perm:reviews.moderate');
+    Route::get('/product-reviews', [ProductEngagementController::class, 'reviewsForAdmin'])->middleware('perm:reviews.moderate,reviews.reply');
+    Route::post('/product-reviews/{review}/respond', [ProductEngagementController::class, 'respondToReview'])->middleware('perm:reviews.reply');
     Route::post('/product-reviews/{review}/moderate', [ProductEngagementController::class, 'moderateReview'])->middleware('perm:reviews.moderate');
     Route::post('/product-reviews/{review}', [ProductEngagementController::class, 'editReview'])->middleware('perm:reviews.moderate');
     Route::post('/product-reviews/{review}/delete', [ProductEngagementController::class, 'deleteReview'])->middleware('perm:reviews.moderate');
-    Route::get('/product-questions', [ProductEngagementController::class, 'questionsForAdmin'])->middleware('perm:questions.moderate');
+    Route::get('/product-questions', [ProductEngagementController::class, 'questionsForAdmin'])->middleware('perm:questions.moderate,questions.answer');
     Route::post('/product-questions/{question}/moderate', [ProductEngagementController::class, 'moderateQuestion'])->middleware('perm:questions.moderate');
-    Route::post('/product-questions/{question}/answer', [ProductEngagementController::class, 'answer'])->middleware('perm:questions.moderate');
+    Route::post('/product-questions/{question}/answer', [ProductEngagementController::class, 'answer'])->middleware('perm:questions.moderate,questions.answer');
     Route::post('/product-questions/{question}', [ProductEngagementController::class, 'editQuestion'])->middleware('perm:questions.moderate');
     Route::post('/product-questions/{question}/delete', [ProductEngagementController::class, 'deleteQuestion'])->middleware('perm:questions.moderate');
     Route::get('/inventory', [InventoryController::class, 'indexAdmin'])->middleware('perm:inventory.adjust');

@@ -161,11 +161,15 @@ class ProductEngagementController extends Controller
     public function answer(ProductQuestion $question, Request $request): JsonResponse
     {
         $actor = $request->user();
-        if ($actor instanceof Seller && (int) $question->product()->value('seller_id') !== (int) $actor->id) {
+        $sellerId = $question->product()->value('seller_id');
+        if ($actor instanceof Seller && (int) $sellerId !== (int) $actor->id) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
         if (! $actor instanceof Seller && ! $actor instanceof Admin) {
             return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $sellerId !== null) {
+            abort(404);
         }
         $data = $request->validate(['answer' => ['required', 'string', 'min:2', 'max:2000']]);
         $staff = $request->attributes->get('seller_staff');
@@ -312,7 +316,11 @@ class ProductEngagementController extends Controller
 
     private function adminSellerFilter(Request $request): ?int
     {
-        abort_unless($request->user() instanceof Admin, 403);
+        /** @var Admin $actor */
+        $actor = $request->user();
+        abort_unless($actor instanceof Admin, 403);
+        // House staff can answer only for NEXF Lifestyle's own catalogue.
+        if ($actor->isHouseStaff()) return null;
         $data = $request->validate(['seller_id' => ['sometimes', 'regex:/^(house|[1-9][0-9]*)$/']]);
         if (! array_key_exists('seller_id', $data)) {
             return -1;
@@ -388,8 +396,15 @@ class ProductEngagementController extends Controller
 
     public function respondToReview(Request $request, Review $review): JsonResponse
     {
-        $seller = $request->user();
-        abort_unless($seller instanceof Seller && (int) $review->product()->value('seller_id') === (int) $seller->id, 403);
+        $actor = $request->user();
+        $sellerId = $review->product()->value('seller_id');
+        if ($actor instanceof Seller) {
+            abort_unless((int) $sellerId === (int) $actor->id, 403);
+        } elseif ($actor instanceof Admin) {
+            if ($actor->isHouseStaff() && $sellerId !== null) abort(404);
+        } else {
+            abort(403);
+        }
         abort_unless($review->status === 'approved', 422, 'Only published reviews can receive a public response.');
         $data = $request->validate(['seller_response' => ['nullable', 'string', 'max:2000']]);
         $text = trim($data['seller_response'] ?? '');
