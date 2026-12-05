@@ -54,6 +54,7 @@ class InitialSetupController extends Controller
             'admin_phone.regex' => 'Enter an 11-digit number starting with 01.',
             'admin_phone.unique' => 'Mobile number already taken.',
             'admin_password.required' => 'Create a password.',
+            'admin_password.min' => 'Use at least 8 characters.',
             'admin_password_confirmation.required' => 'Re-enter your password.',
             'admin_password.confirmed' => "Passwords don't match.",
             'store_name.required' => "Enter your store's name.",
@@ -69,6 +70,15 @@ class InitialSetupController extends Controller
             'address_district.in' => 'Select your district.',
             'address_area.required' => 'Select your thana.',
             'address_area.in' => 'Select your thana.',
+            'store_logo.file' => 'Choose a PNG or JPG image.',
+            'store_logo.image' => 'Choose a PNG or JPG image.',
+            'store_logo.max' => 'Choose an image up to 5 MB.',
+            'store_logo.uploaded' => 'Choose an image up to 5 MB.',
+            'admin_name.max' => 'Use 255 characters or fewer.',
+            'admin_email.max' => 'Use 255 characters or fewer.',
+            'store_name.max' => 'Use 255 characters or fewer.',
+            'store_email.max' => 'Use 255 characters or fewer.',
+            'address_line.max' => 'Use 255 characters or fewer.',
         ]);
 
         $storeLogo = $request->hasFile('store_logo')

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Admin;
 use App\Models\Store;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -68,5 +69,27 @@ class InitialSetupTest extends TestCase
             ->assertSee('name="store_email"', false)
             ->assertSee('name="store_phone"', false)
             ->assertDontSee('name="support_email"', false);
+    }
+
+    public function test_setup_uses_plain_messages_for_length_password_and_logo_rules(): void
+    {
+        $this->from('/setup')->post('/setup', $this->payload([
+            'admin_name' => str_repeat('A', 256),
+            'store_name' => str_repeat('S', 256),
+            'address_line' => str_repeat('R', 256),
+            'admin_password' => 'short',
+            'admin_password_confirmation' => 'short',
+            'store_logo' => UploadedFile::fake()->create('logo.pdf', 10, 'application/pdf'),
+        ]))->assertRedirect('/setup')->assertSessionHasErrors([
+            'admin_name' => 'Use 255 characters or fewer.',
+            'store_name' => 'Use 255 characters or fewer.',
+            'address_line' => 'Use 255 characters or fewer.',
+            'admin_password' => 'Use at least 8 characters.',
+            'store_logo' => 'Choose a PNG or JPG image.',
+        ]);
+
+        $this->from('/setup')->post('/setup', $this->payload([
+            'store_logo' => UploadedFile::fake()->image('logo.png')->size(6144),
+        ]))->assertRedirect('/setup')->assertSessionHasErrors(['store_logo' => 'Choose an image up to 5 MB.']);
     }
 }
