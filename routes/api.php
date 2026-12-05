@@ -286,7 +286,7 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:shipping_methods.manage'])->post('/shipping-methods/{shippingMethod}', [ShippingMethodController::class, 'update']);
     Route::middleware(['sanctum.type:admin', 'perm:shipping_methods.manage'])->post('/shipping-methods/{shippingMethod}/delete', [ShippingMethodController::class, 'destroy']);
 
-    Route::middleware(['sanctum.type:admin', 'perm:discounts.manage'])->get('/coupons', [CouponController::class, 'index']);
+    Route::middleware(['sanctum.type:admin', 'perm:discounts.manage,orders.take,orders.manage'])->get('/coupons', [CouponController::class, 'index']);
     Route::middleware(['sanctum.type:admin', 'perm:discounts.manage'])->post('/coupons', [CouponController::class, 'store']);
     Route::middleware(['sanctum.type:admin', 'perm:discounts.manage'])->get('/coupons/{coupon}', [CouponController::class, 'show']);
     Route::middleware(['sanctum.type:admin', 'perm:discounts.manage'])->post('/coupons/{coupon}', [CouponController::class, 'update']);
@@ -414,7 +414,7 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/media/{asset}', [MediaAssetController::class, 'update'])->middleware('perm:media.manage');
     Route::post('/media/{asset}/delete', [MediaAssetController::class, 'destroy'])->middleware('perm:media.manage');
     Route::get('/collection-products', [ProductCollectionController::class, 'candidates'])->middleware('perm:collections.manage');
-    Route::get('/collections', [ProductCollectionController::class, 'index'])->middleware('perm:collections.manage');
+    Route::get('/collections', [ProductCollectionController::class, 'index'])->middleware('perm:collections.manage,orders.take,orders.manage');
     Route::post('/collections', [ProductCollectionController::class, 'store'])->middleware('perm:collections.manage');
     Route::get('/collections/{collection}', [ProductCollectionController::class, 'show'])->middleware('perm:collections.manage');
     Route::post('/collections/{collection}', [ProductCollectionController::class, 'update'])->middleware('perm:collections.manage');

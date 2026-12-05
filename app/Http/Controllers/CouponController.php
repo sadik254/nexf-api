@@ -26,7 +26,7 @@ class CouponController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        if (!$this->canManageCoupons($request->user())) {
+        if (! $this->canReadCoupons($request->user())) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -411,5 +411,12 @@ class CouponController extends Controller
     private function canManageCoupons($actor): bool
     {
         return $actor instanceof Admin && in_array($actor->role, ['super_admin', 'admin', 'staff'], true);
+    }
+
+    /** Order takers may read applicable house/sitewide discounts, never manage them. */
+    private function canReadCoupons($actor): bool
+    {
+        return $this->canManageCoupons($actor)
+            || ($actor instanceof Admin && ($actor->hasPermission('orders.take') || $actor->hasPermission('orders.manage')));
     }
 }
