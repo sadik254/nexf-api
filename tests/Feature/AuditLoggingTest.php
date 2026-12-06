@@ -10,6 +10,7 @@ use App\Models\PartnerWithdrawal;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Seller;
+use App\Models\Store;
 use App\Services\AuditLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -45,6 +46,7 @@ class AuditLoggingTest extends TestCase
 
     public function test_activity_changes_use_related_names_and_summarize_json(): void
     {
+        Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
         $admin = Admin::create(['name' => 'Admin', 'email' => 'audit-names@example.test', 'password' => 'password123', 'role' => 'admin']);
         $seller = Seller::create(['seller_name' => 'Store owner', 'email' => 'audit-store@example.test', 'store_name' => 'Readable Store', 'store_slug' => 'readable-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $category = ProductCategory::create(['name' => 'Category', 'slug' => 'audit-category']);
@@ -58,7 +60,7 @@ class AuditLoggingTest extends TestCase
         app(AuditLogService::class)->recordAutomatic($request, $product, $before);
 
         $changes = AuditLog::latest('id')->firstOrFail()->changes;
-        $this->assertSame(['label' => 'Store', 'from' => 'NEXF Lifestyle', 'to' => 'Readable Store'], $changes[0]);
+        $this->assertSame(['label' => 'Store', 'from' => 'Saved House Store', 'to' => 'Readable Store'], $changes[0]);
         $this->assertSame(['label' => 'Gallery', 'from' => null, 'to' => 'Added https://media.example.test/photo.jpg'], $changes[1]);
     }
 

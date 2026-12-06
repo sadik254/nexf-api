@@ -6,6 +6,7 @@ use App\Models\Admin;
 use App\Models\AuditLog;
 use App\Models\HomepageNotice;
 use App\Models\Seller;
+use App\Models\Store;
 use App\Models\SellerStaff;
 use App\Models\Order;
 use App\Models\OrderItem;
@@ -84,6 +85,7 @@ class ActivityLogTest extends TestCase
 
     public function test_activity_entries_name_the_store_where_the_change_landed(): void
     {
+        Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
         $admin = Admin::create(['name' => 'Owner', 'email' => 'activity-where@example.test', 'password' => 'password123', 'role' => 'admin']);
         $seller = Seller::create(['seller_name' => 'Acme owner', 'email' => 'activity-acme@example.test', 'store_name' => 'Acme Fashion', 'store_slug' => 'acme-fashion', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $category = ProductCategory::create(['name' => 'Activity locations', 'slug' => 'activity-locations']);
@@ -95,7 +97,7 @@ class ActivityLogTest extends TestCase
         $token = $admin->createToken('test', ['admin'])->plainTextToken;
         $entries = collect($this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->json('entries.data'))->keyBy('id');
         $this->assertSame(['id' => $seller->id, 'name' => 'Acme Fashion'], $entries[$storeEntry->id]['store']);
-        $this->assertSame(['id' => null, 'name' => 'NEXF Lifestyle', 'house' => true], $entries[$houseEntry->id]['store']);
+        $this->assertSame(['id' => null, 'name' => 'Saved House Store', 'house' => true], $entries[$houseEntry->id]['store']);
         $this->assertNull($entries[$siteEntry->id]['store']);
     }
 

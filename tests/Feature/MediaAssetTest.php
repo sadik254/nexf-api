@@ -13,6 +13,7 @@ use App\Models\ProductVariation;
 use App\Models\Seller;
 use App\Models\SellerStaff;
 use App\Models\SupportTicket;
+use App\Models\Store;
 use App\Services\MediaUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -133,6 +134,7 @@ class MediaAssetTest extends TestCase
 
     public function test_an_asset_can_be_shared_with_many_store_libraries_and_staff_can_remove_only_their_store_copy(): void
     {
+        Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
         $first = Seller::create(['seller_name' => 'First', 'email' => 'first-shared-media@example.test', 'store_name' => 'First Store', 'store_slug' => 'first-shared-media', 'kyc_type' => 'nid', 'kyc_number' => '11', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $second = Seller::create(['seller_name' => 'Second', 'email' => 'second-shared-media@example.test', 'store_name' => 'Second Store', 'store_slug' => 'second-shared-media', 'kyc_type' => 'nid', 'kyc_number' => '22', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $admin = Admin::create(['name' => 'Super', 'email' => 'shared-media@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
@@ -145,6 +147,7 @@ class MediaAssetTest extends TestCase
             ->assertJsonPath('uploaded_by_type', 'admin')
             ->assertJsonPath('seller_ids', [$first->id, $second->id])
             ->assertJsonPath('include_house', true)
+            ->assertJsonFragment(['type' => 'house', 'store_name' => 'Saved House Store'])
             ->json();
 
         $firstToken = $first->createToken('test', ['seller'])->plainTextToken;

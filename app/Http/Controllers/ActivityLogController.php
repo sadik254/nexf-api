@@ -13,6 +13,7 @@ use App\Models\ProductVariation;
 use App\Models\ReturnRequest;
 use App\Models\SellerStaff;
 use App\Models\Seller;
+use App\Models\Store;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,6 +23,7 @@ class ActivityLogController extends Controller
     private array $actors = [];
     private array $stores = [];
     private array $houseSubjects = [];
+    private ?string $houseStoreName = null;
     public function admin(Request $request): JsonResponse { return $this->index($request, null); }
     public function seller(Request $request): JsonResponse { return $this->index($request, $request->user()); }
     private function index(Request $request, ?Seller $seller): JsonResponse
@@ -45,7 +47,7 @@ class ActivityLogController extends Controller
             $seller=$this->stores[$id]??=Seller::query()->find($id);
             return $seller?['id'=>$seller->id,'name'=>$seller->store_name]:null;
         }
-        return $this->isHouseSubject($row)?['id'=>null,'name'=>'NEXF Lifestyle','house'=>true]:null;
+        return $this->isHouseSubject($row)?['id'=>null,'name'=>$this->houseStoreName(),'house'=>true]:null;
     }
     private function isHouseSubject(AuditLog $row):bool
     {
@@ -65,6 +67,7 @@ class ActivityLogController extends Controller
         return $this->houseSubjects[$key]=$house;
     }
     private function lotIsHouse(?ProductLot $lot):bool{return $lot!==null&&(($lot->product!==null&&$lot->product->seller_id===null)||($lot->variation?->product!==null&&$lot->variation->product->seller_id===null));}
+    private function houseStoreName(): string { return $this->houseStoreName ??= Store::primary()?->name ?: 'NEXF Lifestyle'; }
     private function actor(object $row):array{$type=$this->type((string)$row->actor_type);$cache="{$type}:{$row->actor_id}";$saved=$this->actors[$cache]??null;if($saved===null){$model=match($type){'admin'=>Admin::withTrashed()->find($row->actor_id),'seller'=>Seller::find($row->actor_id),'seller_staff'=>SellerStaff::with('seller:id,store_name')->find($row->actor_id),default=>null};$saved=$this->actors[$cache]=$model?:false;}$account=$saved?:null;$name=$row->actor_name?:($account?($type==='seller'?$account->seller_name:$account->name):'Deleted account');$role=$row->actor_role?:($account?($type==='admin'?($account->role==='super_admin'?'superadmin':$account->role):$type):'Deleted account');$store=$row->store_name?:($type==='seller'?$account?->store_name:($type==='seller_staff'?$account?->seller?->store_name:null));return ['key'=>$cache,'name'=>$name?:'Deleted account','role'=>$role?:'Deleted account','store_name'=>$store];}
     private function type(string $type):string{return match($type){Admin::class,'admin'=>'admin',Seller::class,'seller'=>'seller',SellerStaff::class,'seller_staff'=>'seller_staff',default=>'admin'};}
     private function typeValues(string $type):array{return match($type){'admin'=>['admin',Admin::class],'seller'=>['seller',Seller::class],'seller_staff'=>['seller_staff',SellerStaff::class],default=>[$type]};}

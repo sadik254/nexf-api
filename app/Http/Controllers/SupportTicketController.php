@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Reseller;
 use App\Models\ReturnRequest;
 use App\Models\Seller;
+use App\Models\Store;
 use App\Models\SellerStaff;
 use App\Models\SupportTicket;
 use App\Services\ConsoleNotificationService;
@@ -180,7 +181,7 @@ class SupportTicketController extends Controller
 
         $sellerId = $actor instanceof Seller ? $actor->id : ($data['seller_id'] ?? null);
         if ($actor instanceof Admin && $actor->isHouseStaff() && $sellerId !== null) {
-            throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create tickets only for NEXF Lifestyle.']]);
+            throw ValidationException::withMessages(['seller_id' => ["NEXF staff can create tickets only for the {$this->houseStoreName()} store."]]);
         }
         $orderId = $data['order_id'] ?? null;
         if ($actor instanceof Seller && $orderId && ! Order::query()->whereKey($orderId)->whereHas('items', fn ($items) => $items->where('seller_id', $actor->id))->exists()) {
@@ -304,6 +305,11 @@ class SupportTicketController extends Controller
         abort_unless($actor instanceof Customer || $actor instanceof Seller || $actor instanceof Reseller || $actor instanceof Admin, 403);
 
         return $actor;
+    }
+
+    private function houseStoreName(): string
+    {
+        return Store::primary()?->name ?: 'NEXF Lifestyle';
     }
 
     private function authorizeTicket(Customer|Seller|Reseller|Admin $actor, SupportTicket $ticket): void

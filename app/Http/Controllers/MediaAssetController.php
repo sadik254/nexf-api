@@ -6,6 +6,7 @@ use App\Models\Admin;
 use App\Models\MediaAsset;
 use App\Models\MediaAssetStoreLibrary;
 use App\Models\Seller;
+use App\Models\Store;
 use App\Services\MediaUploadService;
 use App\Services\MediaReferenceCleanupService;
 use App\Support\UploadFileRules;
@@ -22,6 +23,7 @@ use Illuminate\Validation\ValidationException;
 class MediaAssetController extends Controller
 {
     public function __construct(private MediaUploadService $uploads, private MediaReferenceCleanupService $references) {}
+    private ?string $houseStoreName = null;
 
     public function index(Request $request): JsonResponse
     {
@@ -526,7 +528,7 @@ class MediaAssetController extends Controller
         $libraries = $asset->storeLibraries->map(fn (MediaAssetStoreLibrary $library) => [
             'seller_id' => $library->seller_id,
             'type' => $library->library_key === 'house' ? 'house' : 'seller',
-            'store_name' => $library->seller?->store_name ?? 'NEXF Lifestyle',
+            'store_name' => $library->seller?->store_name ?? $this->houseStoreName(),
             'store_slug' => $library->seller?->store_slug ?? 'admin',
         ])->values()->all();
 
@@ -536,6 +538,11 @@ class MediaAssetController extends Controller
             'include_house' => collect($libraries)->contains('type', 'house'),
             'libraries' => $libraries,
         ]);
+    }
+
+    private function houseStoreName(): string
+    {
+        return $this->houseStoreName ??= Store::primary()?->name ?: 'NEXF Lifestyle';
     }
 
     private function supportsCustomVideoThumbnail(MediaAsset $asset): bool

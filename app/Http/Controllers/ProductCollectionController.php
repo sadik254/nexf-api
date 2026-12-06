@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductCollection;
 use App\Models\Seller;
+use App\Models\Store;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,7 +56,7 @@ class ProductCollectionController extends Controller
         $actor = $this->actor($request);
         $this->authorizeWrite($actor);
         $data = $this->validateInput($request, $actor);
-        if ($actor instanceof Admin && $actor->isHouseStaff() && !empty($data['seller_id'])) throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create collections only for NEXF Lifestyle.']]);
+        if ($actor instanceof Admin && $actor->isHouseStaff() && !empty($data['seller_id'])) throw ValidationException::withMessages(['seller_id' => ["NEXF staff can create collections only for the {$this->houseStoreName()} store."]]);
         $collection = DB::transaction(function () use ($actor, $data) {
             $sellerId = $actor instanceof Seller ? $actor->id : ($data['seller_id'] ?? null);
             $collection = ProductCollection::create([
@@ -215,6 +216,11 @@ class ProductCollectionController extends Controller
         $actor = $request->user();
         abort_unless($actor instanceof Admin || $actor instanceof Seller, 403);
         return $actor;
+    }
+
+    private function houseStoreName(): string
+    {
+        return Store::primary()?->name ?: 'NEXF Lifestyle';
     }
 
     private function authorizeCollection(Admin|Seller $actor, ProductCollection $collection): void

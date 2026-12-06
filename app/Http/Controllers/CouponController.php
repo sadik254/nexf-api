@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ProductCollection;
 use App\Models\Seller;
+use App\Models\Store;
 use App\Services\CheckoutService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -80,7 +81,7 @@ class CouponController extends Controller
 
         $data = $this->validateCoupon($request);
         if ($actor instanceof Admin && $actor->isHouseStaff() && !empty($data['seller_id'])) {
-            throw ValidationException::withMessages(['seller_id' => ['NEXF staff can create discounts only for NEXF Lifestyle.']]);
+            throw ValidationException::withMessages(['seller_id' => ["NEXF staff can create discounts only for the {$this->houseStoreName()} store."]]);
         }
         $sellerId = $data['seller_id'] ?? null;
         $houseOnly = $sellerId === null && (bool) ($data['house_only'] ?? false);
@@ -411,6 +412,11 @@ class CouponController extends Controller
     private function canManageCoupons($actor): bool
     {
         return $actor instanceof Admin && in_array($actor->role, ['super_admin', 'admin', 'staff'], true);
+    }
+
+    private function houseStoreName(): string
+    {
+        return Store::primary()?->name ?: 'NEXF Lifestyle';
     }
 
     /** Order takers may read applicable house/sitewide discounts, never manage them. */

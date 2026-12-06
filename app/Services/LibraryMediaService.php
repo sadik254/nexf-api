@@ -4,11 +4,13 @@ namespace App\Services;
 
 use App\Models\MediaAsset;
 use App\Models\Seller;
+use App\Models\Store;
 use Illuminate\Validation\ValidationException;
 
 /** Resolves an existing media-library asset without downloading it in a browser. */
 class LibraryMediaService
 {
+    private ?string $houseStoreName = null;
     public function image(?int $id, ?string $url, ?Seller $seller = null, bool $houseOnly = false): ?string
     {
         $asset = $this->asset($id, $url);
@@ -47,7 +49,12 @@ class LibraryMediaService
             throw ValidationException::withMessages(['media' => ['Select a file from this store media library.']]);
         }
         if ($houseOnly && ! $asset->isInHouseLibrary()) {
-            throw ValidationException::withMessages(['media' => ['Select a file from the NEXF Lifestyle media library.']]);
+            throw ValidationException::withMessages(['media' => ["Select a file from the {$this->houseStoreName()} store's media library."]]);
         }
+    }
+
+    private function houseStoreName(): string
+    {
+        return $this->houseStoreName ??= Store::primary()?->name ?: 'NEXF Lifestyle';
     }
 }
