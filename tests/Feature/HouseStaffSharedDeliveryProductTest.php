@@ -7,6 +7,7 @@ use App\Models\DeliveryGroup;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Seller;
+use App\Models\SizeChart;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -39,6 +40,31 @@ class HouseStaffSharedDeliveryProductTest extends TestCase
             ->assertForbidden();
         $this->withToken($token)->postJson("/api/admin/products/{$outsideProduct->id}", ['name' => 'Forbidden update'])
             ->assertNotFound();
+    }
+
+    public function test_house_staff_can_list_and_assign_only_house_or_shared_group_size_charts(): void
+    {
+        $staff = Admin::create(['name' => 'House staff', 'email' => 'group-chart-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
+        $member = $this->seller('Chart Group Member', 'chart-group-member');
+        $outside = $this->seller('Chart Outside Store', 'chart-outside-store');
+        DeliveryGroup::create(['name' => 'NEXF charts', 'seller_ids' => [$member->id], 'includes_house' => true, 'ships_from_seller_id' => null]);
+        $category = ProductCategory::create(['name' => 'Chart products', 'slug' => 'chart-products']);
+        $memberProduct = Product::create(['seller_id' => $member->id, 'category_id' => $category->id, 'name' => 'Member chart product', 'slug' => 'member-chart-product', 'product_type' => 'simple', 'status' => 'draft']);
+        $houseChart = SizeChart::create(['name' => 'House chart', 'url' => 'https://example.test/house-chart.png']);
+        $memberChart = SizeChart::create(['seller_id' => $member->id, 'name' => 'Member chart', 'url' => 'https://example.test/member-chart.png']);
+        $outsideChart = SizeChart::create(['seller_id' => $outside->id, 'name' => 'Outside chart', 'url' => 'https://example.test/outside-chart.png']);
+        $token = $staff->createToken('test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->getJson('/api/admin/size-charts')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $houseChart->id])
+            ->assertJsonFragment(['id' => $memberChart->id])
+            ->assertJsonMissing(['id' => $outsideChart->id]);
+        $this->withToken($token)->postJson("/api/admin/products/{$memberProduct->id}", ['size_chart_id' => $memberChart->id])
+            ->assertOk()
+            ->assertJsonPath('product.size_chart_id', $memberChart->id);
+        $this->withToken($token)->postJson("/api/admin/products/{$memberProduct->id}", ['size_chart_id' => $outsideChart->id])
+            ->assertForbidden();
     }
 
     private function seller(string $name, string $slug): Seller

@@ -538,7 +538,7 @@ class ProductController extends Controller
         }
 
         if (array_key_exists('size_chart_id', $data)) {
-            $this->authorizeSizeChart($data['size_chart_id'], $request->user(), $product->seller_id);
+            $this->authorizeSizeChart($data['size_chart_id'], $request->user(), $data['seller_id'] ?? $product->seller_id);
         }
 
         $uploads = app(MediaUploadService::class);
@@ -655,13 +655,18 @@ class ProductController extends Controller
         return response()->json(['message' => 'Product deleted successfully.']);
     }
 
-    /** Admin access is unchanged; sellers may use their own delivery group's charts. */
+    /** Admin access is unchanged; store owners and NEXF staff may use their delivery group's charts. */
     private function authorizeSizeChart(?int $sizeChartId, $actor, ?int $sellerId = null): void
     {
         if ($sizeChartId === null) return;
 
         $chart = SizeChart::findOrFail($sizeChartId);
         if ($actor instanceof Admin && ($chart->seller_id === null || ($actor->role === 'super_admin' && $sellerId !== null && (int) $chart->seller_id === $sellerId))) return;
+        if ($actor instanceof Admin && $actor->role === 'staff') {
+            $sellerIds = $this->houseDeliveryGroupSellerIds();
+            if (($sellerId === null || in_array((int) $sellerId, $sellerIds, true))
+                && ($chart->seller_id === null || in_array((int) $chart->seller_id, $sellerIds, true))) return;
+        }
         if ($actor instanceof Seller && app(SizeChartAccessService::class)->sellerMayUseChart($sellerId ?? $actor->id, $chart->seller_id)) return;
 
         abort(403, 'You cannot use this size chart.');

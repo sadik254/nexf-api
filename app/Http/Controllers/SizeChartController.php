@@ -6,6 +6,7 @@ use App\Models\Seller;
 use App\Models\Admin;
 use Illuminate\Validation\ValidationException;
 use App\Models\SizeChart;
+use App\Services\SharedDeliveryAccessService;
 use App\Services\SizeChartAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,7 +15,17 @@ class SizeChartController extends Controller
 {
     public function indexAdmin(Request $request): JsonResponse
     {
-        return response()->json(SizeChart::query()->when($request->user()->role !== 'super_admin', fn ($q) => $q->whereNull('seller_id'))->with('seller:id,store_name')->withCount('products')->latest()->get());
+        $actor = $request->user();
+        $query = SizeChart::query();
+
+        if ($actor->role === 'staff') {
+            $sellerIds = app(SharedDeliveryAccessService::class)->houseProductSellerIds();
+            $query->where(fn ($charts) => $charts->whereNull('seller_id')->orWhereIn('seller_id', $sellerIds));
+        } elseif ($actor->role !== 'super_admin') {
+            $query->whereNull('seller_id');
+        }
+
+        return response()->json($query->with('seller:id,store_name')->withCount('products')->latest()->get());
     }
 
     public function storeAdmin(Request $request): JsonResponse
