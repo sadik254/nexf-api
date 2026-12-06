@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Admin;
 use App\Models\Brand;
 use App\Models\Coupon;
+use App\Models\Customer;
 use App\Models\DeliveryGroup;
 use App\Models\FraudGuardBlock;
 use App\Models\FraudGuardRule;
@@ -15,6 +16,7 @@ use App\Models\HomepageOfferSet;
 use App\Models\MarketingGroup;
 use App\Models\MediaAsset;
 use App\Models\Order;
+use App\Models\PartnerWithdrawal;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductCategory;
@@ -37,15 +39,15 @@ class ActivityLogSubjectResolver
 {
     /** @var array<string, class-string<Model>> */
     private const MODELS = [
-        'admins' => Admin::class, 'brands' => Brand::class, 'product-brands' => Brand::class,
+        'admins' => Admin::class, 'brands' => Brand::class, 'product-brands' => Brand::class, 'customers' => Customer::class,
         'collections' => ProductCollection::class, 'coupons' => Coupon::class, 'delivery-groups' => DeliveryGroup::class,
         'fraud-guard/blocks' => FraudGuardBlock::class, 'fraud-guard/rules' => FraudGuardRule::class,
         'homepage/banners' => HomepageBanner::class, 'homepage/notices' => HomepageNotice::class,
         'homepage/offer-sets' => HomepageOfferSet::class, 'marketing-groups' => MarketingGroup::class,
-        'media' => MediaAsset::class, 'orders' => Order::class, 'payment-methods' => PaymentMethod::class,
+        'media' => MediaAsset::class, 'orders' => Order::class, 'payouts/withdraw' => PartnerWithdrawal::class, 'payment-methods' => PaymentMethod::class,
         'product-categories' => ProductCategory::class, 'product-category-options' => ProductCategory::class,
         'products/variations' => ProductVariation::class, 'products/lots' => ProductLot::class,
-        'products' => Product::class, 'resellers' => Reseller::class, 'seller-promotions' => SellerPromotion::class,
+        'products' => Product::class, 'promotions' => SellerPromotion::class, 'resellers' => Reseller::class, 'seller-promotions' => SellerPromotion::class,
         'seller-staff' => SellerStaff::class, 'staff' => SellerStaff::class, 'sellers' => Seller::class, 'shipping-methods' => ShippingMethod::class,
         'size-charts' => SizeChart::class, 'support-tickets' => SupportTicket::class, 'tags' => Tag::class, 'product-tags' => Tag::class,
     ];
@@ -59,6 +61,11 @@ class ActivityLogSubjectResolver
         if (! is_array($decoded)) return null;
         $id = $this->findId($decoded);
         return $id ? $class::query()->find($id) : null;
+    }
+
+    public function supportsPath(string $path): bool
+    {
+        return $this->modelFor($path) !== null;
     }
 
     /** @return class-string<Model>|null */

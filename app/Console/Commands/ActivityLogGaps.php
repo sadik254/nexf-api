@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Models\AuditLog;
 use Illuminate\Console\Command;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 
 class ActivityLogGaps extends Command
@@ -25,16 +24,22 @@ class ActivityLogGaps extends Command
                 ];
             })->filter(fn (array $row) => $row['no_name'] || $row['no_changes'] || $row['no_subject'])->values();
 
-        $report = ['generated_at' => Carbon::now()->toIso8601String(), 'days' => $days, 'gaps' => $rows->all()];
         if ($file = $this->option('file')) {
-            File::ensureDirectoryExists(dirname($file));
-            File::append($file, json_encode($report, JSON_UNESCAPED_SLASHES).PHP_EOL);
+            $fromTests = collect(File::exists($file) ? file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [])
+                ->map(fn (string $line) => json_decode($line, true))->filter(fn ($row) => is_array($row))
+                ->groupBy('path')->map(fn ($entries, $path) => [
+                    'path' => $path ?: '(unknown)', 'entries' => $entries->count(),
+                    'no_name' => $entries->where('no_name', true)->count(), 'no_changes' => $entries->where('no_changes', true)->count(),
+                    'no_subject' => $entries->where('no_subject', true)->count(), 'no_entry' => $entries->where('no_entry', true)->count(),
+                ])->filter(fn (array $row) => $row['no_name'] || $row['no_changes'] || $row['no_subject'] || $row['no_entry'])->values();
+            if ($fromTests->isNotEmpty()) $rows = $fromTests;
         }
+
         if ($rows->isEmpty()) {
             $this->info('No activity-log gaps found.');
             return self::SUCCESS;
         }
-        $this->table(['Route', 'Entries', 'No name', 'No changes', 'No subject'], $rows->map(fn ($row) => [$row['path'], $row['entries'], $row['no_name'], $row['no_changes'], $row['no_subject']])->all());
+        $this->table(['Route', 'Entries', 'No name', 'No changes', 'No subject', 'No entry'], $rows->map(fn ($row) => [$row['path'], $row['entries'], $row['no_name'], $row['no_changes'], $row['no_subject'], $row['no_entry'] ?? 0])->all());
         return self::FAILURE;
     }
 }

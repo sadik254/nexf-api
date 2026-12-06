@@ -17,10 +17,26 @@ use App\Models\SiteSetting;
 use App\Models\Store;
 use App\Models\RolePermission;
 use App\Models\PartnerPayoutAccount;
+use App\Models\Product;
+use App\Models\ProductLot;
 use Illuminate\Http\Request;
 
 class SettingsActivitySnapshotService
 {
+    public function handlesPath(string $path): bool
+    {
+        return in_array($path, [
+            'api/admin/homepage/layout', 'api/admin/house-store', 'api/admin/site-info', 'api/admin/payment-accounts',
+            'api/admin/popups', 'api/admin/roles', 'api/admin/product-categories/taxonomy', 'api/admin/wallet-rewards',
+            'api/admin/homepage/trust-badges', 'api/admin/homepage/category-cards', 'api/admin/homepage/clients',
+            'api/admin/homepage/banners/reorder', 'api/admin/homepage/notices/reorder', 'api/admin/product-categories/reorder',
+            'api/admin/fraud-guard/settings', 'api/seller/fraud-guard/settings', 'api/admin/inventory/counts', 'api/seller/inventory/counts',
+            'api/seller/store', 'api/seller/store-layout', 'api/seller/courier/steadfast', 'api/seller/courier/steadfast/delete',
+        ], true) || str_ends_with($path, '/delivery-rates') || $path === 'api/admin/platform-delivery-rates'
+            || str_starts_with($path, 'api/seller/payout-accounts')
+            || (bool) preg_match('~^api/admin/homepage/offer-sets/\d+/blocks/reorder$~', $path);
+    }
+
     public function capture(Request $request): ?array
     {
         $path = $request->path();
@@ -36,6 +52,7 @@ class SettingsActivitySnapshotService
             $sellerId = $path === 'api/seller/fraud-guard/settings' ? $request->user()?->id : null;
             return ['label' => 'Fraud guard settings', 'value' => FraudGuardSetting::query()->where('seller_id', $sellerId)->first()?->only(['enabled','ip_block','device_block','phone_blacklist','fake_number_detection','repeat_order_block','repeat_order_minutes']) ?? []];
         }
+        if (in_array($path, ['api/admin/inventory/counts', 'api/seller/inventory/counts'], true)) return ['label' => 'Stock counts', 'value' => $this->stockCounts($request)];
         if ($path === 'api/admin/homepage/trust-badges') return ['label' => 'Trust badges', 'value' => $this->named(HomepageTrustBadge::query()->orderBy('sort_order')->get(), 'label')];
         if ($path === 'api/admin/homepage/category-cards') return ['label' => 'Category cards', 'value' => $this->named(HomepageCategoryCard::query()->orderBy('sort_order')->get(), 'name')];
         if ($path === 'api/admin/homepage/clients') return ['label' => 'Client logos', 'value' => $this->named(HomepageClient::query()->orderBy('sort_order')->get(), 'name')];
@@ -61,4 +78,5 @@ class SettingsActivitySnapshotService
 
     private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => ['id:'.$row->id => (string)$row->{$field}])->all(); }
     private function seller(Request $request): Seller { return $request->user() instanceof Seller ? $request->user() : Seller::findOrFail($request->user()?->id); }
+    private function stockCounts(Request $request): array { return collect($request->input('items', []))->mapWithKeys(function (array $item) { $product=Product::find($item['product_id']??null);$variationId=$item['variation_id']??null;$quantity=ProductLot::query()->when($variationId,fn($q)=>$q->where('variation_id',$variationId),fn($q)=>$q->where('product_id',$product?->id)->whereNull('variation_id'))->sum('quantity_remaining');$key='id:'.($product?->id??'unknown').':'.($variationId??'simple');return[$key=>($product?->name??'Product').' — '.$quantity.' in stock'];})->all(); }
 }

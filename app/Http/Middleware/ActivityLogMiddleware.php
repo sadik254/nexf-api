@@ -19,7 +19,8 @@ class ActivityLogMiddleware
     public function handle(Request $request, Closure $next): Response
     {
         $write = in_array($request->method(), ['POST', 'PUT', 'PATCH', 'DELETE'], true)
-            && (str_starts_with($request->path(), 'api/admin/') || str_starts_with($request->path(), 'api/seller/'));
+            && (str_starts_with($request->path(), 'api/admin/') || str_starts_with($request->path(), 'api/seller/'))
+            && ! self::isNotLoggedPath($request->path());
         $models = $write ? collect($request->route()?->parameters() ?? [])->filter(fn ($value) => $value instanceof Model) : collect();
         $subject = $models->first(fn ($value) => $value instanceof OrderItem)
             ?? $models->first(fn ($value) => $value instanceof OrderStoreGroup)
@@ -43,5 +44,11 @@ class ActivityLogMiddleware
         }
 
         return $response;
+    }
+
+    /** Per-login, authentication, preview, and upload calls do not describe a shared console change. */
+    public static function isNotLoggedPath(string $path): bool
+    {
+        return (bool) preg_match('~^api/(?:admin|seller)/(?:login|logout|forgot-password|check-reset-code|reset-password|create|chat-attachments|support-attachments|homepage/preview-products|notifications(?:/|$)|notification-preferences|me(?:/|$)|staff/me(?:/|$))~', $path);
     }
 }
