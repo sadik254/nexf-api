@@ -248,11 +248,14 @@ class MediaAssetController extends Controller
     public function emptyTrash(Request $request): JsonResponse
     {
         $this->actor($request);
+        $names = MediaAsset::onlyTrashed()->whereIn('owner_type', ['admin', 'seller'])->orderBy('id')->pluck('file_name')->all();
         $count = 0;
         MediaAsset::onlyTrashed()->whereIn('owner_type', ['admin', 'seller'])->orderBy('id')->each(function (MediaAsset $asset) use (&$count): void {
             $this->purgeAsset($asset);
             $count++;
         });
+
+        $this->recordTrashEmptied($request, $names);
 
         return response()->json(['message' => "Permanently deleted {$count} media file(s).", 'count' => $count]);
     }
@@ -313,6 +316,8 @@ class MediaAssetController extends Controller
     public function emptySellerTrash(Request $request): JsonResponse
     {
         $seller = $this->sellerActor($request);
+        $names = MediaAssetStoreLibrary::onlyTrashed()->where('seller_id', $seller->id)->with('asset:id,file_name')->orderBy('id')->get()
+            ->map(fn (MediaAssetStoreLibrary $library) => $library->asset?->file_name)->filter()->values()->all();
         $count = 0;
         DB::transaction(function () use ($seller, &$count): void {
             MediaAssetStoreLibrary::onlyTrashed()->where('seller_id', $seller->id)->orderBy('id')->each(function (MediaAssetStoreLibrary $library) use (&$count): void {
@@ -320,6 +325,8 @@ class MediaAssetController extends Controller
                 $count++;
             });
         });
+
+        $this->recordTrashEmptied($request, $names);
 
         return response()->json(['message' => "Removed {$count} file(s) from this store trash.", 'count' => $count]);
     }
@@ -331,6 +338,15 @@ class MediaAssetController extends Controller
             throw new \RuntimeException('The R2 object could not be deleted. The media record was kept.');
         }
         $asset->forceDelete();
+    }
+
+    private function recordTrashEmptied(Request $request, array $names): void
+    {
+        if ($names === []) return;
+        $shown = array_slice($names, 0, 50);
+        $changes = array_map(fn (string $name) => ['label' => 'File', 'from' => $name, 'to' => null], $shown);
+        if (($remaining = count($names) - count($shown)) > 0) $changes[] = ['label' => 'Files', 'from' => "and {$remaining} more", 'to' => null];
+        app(\App\Services\AuditLogService::class)->record($request, 'media.manage', 'media_asset.trash_emptied', null, $changes, 'Emptied the media trash ('.count($names).' files)');
     }
 
     /** Permanently removes only one store's removed library link. */

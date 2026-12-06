@@ -9,6 +9,7 @@ use Tests\TestCase;
 
 class ActivityLogCoverageTest extends TestCase
 {
+    private const EXPLICIT_ACTIONS = ['api/admin/media/trash/empty', 'api/seller/media/trash/empty'];
     /** Nested write routes must audit their innermost bound record. */
     private const NESTED_SUBJECTS = [
         'api/admin/sellers/{seller}/products/{product}' => 'product',
@@ -43,7 +44,7 @@ class ActivityLogCoverageTest extends TestCase
             $methods = $route->methods();
             if (! (str_starts_with($uri, 'api/admin/') || str_starts_with($uri, 'api/seller/'))
                 || ! array_intersect($methods, ['POST', 'PUT', 'PATCH', 'DELETE'])) continue;
-            if (str_contains($uri, '{') || $resolver->supportsPath($uri) || $snapshots->handlesPath($uri) || ActivityLogMiddleware::isNotLoggedPath($uri)) continue;
+            if (str_contains($uri, '{') || $resolver->supportsPath($uri) || $snapshots->handlesPath($uri) || ActivityLogMiddleware::isNotLoggedPath($uri) || in_array($uri, self::EXPLICIT_ACTIONS, true)) continue;
             $missing[] = $uri;
         }
 

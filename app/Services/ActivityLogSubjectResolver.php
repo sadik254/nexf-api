@@ -65,6 +65,7 @@ class ActivityLogSubjectResolver
 
     public function supportsPath(string $path): bool
     {
+        if (str_ends_with($path, 'media/trash/empty')) return false;
         return $this->modelFor($path) !== null;
     }
 

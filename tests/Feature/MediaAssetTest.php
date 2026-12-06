@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\AuditLog;
 use App\Models\MediaAsset;
 use App\Models\MediaAssetStoreLibrary;
 use App\Models\Order;
@@ -46,6 +47,23 @@ class MediaAssetTest extends TestCase
         $this->withToken($adminToken)->getJson('/api/admin/media')->assertOk()->assertJsonPath('total', 2);
         $this->withToken($adminToken)->postJson("/api/admin/media/{$id}/delete")->assertOk();
         $this->withToken($firstToken)->getJson('/api/seller/media')->assertOk()->assertJsonPath('total', 1);
+    }
+
+    public function test_emptying_media_trash_writes_one_readable_activity_entry(): void
+    {
+        $admin = Admin::create(['name' => 'Media admin', 'email' => 'empty-trash-audit@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $first = MediaAsset::create(['owner_type' => 'admin', 'owner_id' => $admin->id, 'source' => 'url', 'url' => 'https://example.test/first.jpg', 'file_name' => 'first.jpg', 'mime_type' => 'image/jpeg']);
+        $second = MediaAsset::create(['owner_type' => 'admin', 'owner_id' => $admin->id, 'source' => 'url', 'url' => 'https://example.test/second.jpg', 'file_name' => 'second.jpg', 'mime_type' => 'image/jpeg']);
+        $first->delete();
+        $second->delete();
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->postJson('/api/admin/media/trash/empty')->assertOk()->assertJsonPath('count', 2);
+
+        $entry = AuditLog::query()->where('action', 'media_asset.trash_emptied')->firstOrFail();
+        $this->assertSame('Emptied the media trash (2 files)', $entry->summary);
+        $this->assertContains(['label' => 'File', 'from' => 'first.jpg', 'to' => null], $entry->changes);
+        $this->assertContains(['label' => 'File', 'from' => 'second.jpg', 'to' => null], $entry->changes);
     }
 
     public function test_video_thumbnail_time_persists_on_media_and_reaches_product_payloads(): void
