@@ -32,4 +32,12 @@ class SharedDeliveryAccessService
     {
         return (int) $shippingSellerId === (int) $seller->id;
     }
+
+    /** @return array<int, int> Sellers operated by NEXF when it ships a shared group. */
+    public function houseProductSellerIds(): array
+    {
+        return DeliveryGroup::query()->where('includes_house', true)->whereNull('ships_from_seller_id')
+            ->get()->flatMap(fn (DeliveryGroup $group) => $group->seller_ids ?? [])
+            ->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
 }

@@ -275,7 +275,9 @@ class ProductController extends Controller
         if ($actor instanceof Seller) {
             unset($data['homepage_trending'], $data['homepage_new_arrival'], $data['homepage_featured'], $data['homepage_sort_order']);
         }
-        if ($actor instanceof Admin && !in_array($actor->role, ['admin', 'super_admin'], true) && array_key_exists('seller_id', $data)) abort(403, 'Only admins can assign product ownership.');
+        if ($actor instanceof Admin && array_key_exists('seller_id', $data) && ! $this->mayAssignProductOwner($actor, $data['seller_id'])) {
+            abort(403, 'Only admins can assign product ownership.');
+        }
 
         $slug = $data['slug'] ?? $this->uniqueSlug($data['name']);
 
@@ -492,7 +494,7 @@ class ProductController extends Controller
             'clear_bundles' => ['sometimes', 'boolean'],
         ]);
 
-        if (array_key_exists('seller_id', $data) && (!$request->user() instanceof Admin || !in_array($request->user()->role, ['admin', 'super_admin'], true))) {
+        if (array_key_exists('seller_id', $data) && (!$request->user() instanceof Admin || ! $this->mayAssignProductOwner($request->user(), $data['seller_id']))) {
             abort(403, 'Only admins can change product ownership.');
         }
 
@@ -696,8 +698,15 @@ class ProductController extends Controller
     /** Product access for NEXF staff and moderators includes NEXF shared groups. */
     private function houseDeliveryGroupSellerIds(): array
     {
-        return \App\Models\DeliveryGroup::query()->where('includes_house', true)->whereNull('ships_from_seller_id')
-            ->get()->flatMap(fn ($group) => $group->seller_ids ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
+        return app(\App\Services\SharedDeliveryAccessService::class)->houseProductSellerIds();
+    }
+
+    private function mayAssignProductOwner(Admin $actor, ?int $sellerId): bool
+    {
+        if (in_array($actor->role, ['admin', 'super_admin'], true)) return true;
+
+        return $actor->role === 'staff'
+            && ($sellerId === null || in_array((int) $sellerId, $this->houseDeliveryGroupSellerIds(), true));
     }
 
     private function authorizeProductWrite(Product $product, $actor): void
@@ -705,7 +714,11 @@ class ProductController extends Controller
         if ($actor instanceof Seller && !app(\App\Services\SharedDeliveryAccessService::class)->canOperateProduct($actor, $product->seller_id)) {
             abort(403, 'Forbidden.');
         }
-        if ($actor instanceof Admin && $actor->isHouseStaff() && $product->seller_id !== null) {
+        if ($actor instanceof Admin && $actor->role === 'staff' && $product->seller_id !== null
+            && ! in_array((int) $product->seller_id, $this->houseDeliveryGroupSellerIds(), true)) {
+            abort(404);
+        }
+        if ($actor instanceof Admin && $actor->isHouseStaff() && $actor->role !== 'staff' && $product->seller_id !== null) {
             abort(404);
         }
 

@@ -59,6 +59,10 @@ class ProductConsumptionController extends Controller
         if ($actor instanceof Seller && $product->seller_id !== $actor->id) {
             abort(403, 'Forbidden.');
         }
+        if ($actor instanceof \App\Models\Admin && $actor->role === 'staff' && $product->seller_id !== null
+            && ! in_array((int) $product->seller_id, app(\App\Services\SharedDeliveryAccessService::class)->houseProductSellerIds(), true)) {
+            abort(404);
+        }
 
     }
 }
