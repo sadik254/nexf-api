@@ -36,6 +36,22 @@ class ActivityLogTest extends TestCase
             ->assertJsonPath('counts.people', 2)->assertJsonPath('entries.data.0.actor.name', 'Owner');
     }
 
+    public function test_created_records_keep_a_label_and_readable_initial_changes(): void
+    {
+        $admin = Admin::create(['name' => 'Creator', 'email' => 'activity-create@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $category = ProductCategory::create(['name' => 'Create category', 'slug' => 'create-category']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->postJson('/api/admin/products', [
+            'category_id' => $category->id, 'name' => 'Created activity product', 'product_type' => 'simple', 'status' => 'draft',
+        ])->assertCreated();
+
+        $entry = AuditLog::query()->latest('id')->firstOrFail();
+        $this->assertSame('product.created', $entry->action);
+        $this->assertSame('Created activity product', $entry->subject_label);
+        $this->assertContains(['label' => 'Name', 'from' => null, 'to' => 'Created activity product'], $entry->changes);
+    }
+
     public function test_store_staff_cannot_read_activity_but_owner_can(): void
     {
         $seller = Seller::create(['seller_name' => 'Store owner', 'email' => 'activity-seller@example.test', 'store_name' => 'Activity Store', 'store_slug' => 'activity-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);

@@ -9,6 +9,7 @@ use App\Models\PartnerPayoutAccount;
 use App\Models\PartnerWithdrawal;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Models\HomepageNotice;
 use App\Models\Seller;
 use App\Models\Store;
 use App\Services\AuditLogService;
@@ -101,5 +102,30 @@ class AuditLoggingTest extends TestCase
         $changes = AuditLog::latest('id')->firstOrFail()->changes;
         $this->assertContains(['label' => 'Gallery', 'from' => null, 'to' => 'Added Black'], $changes);
         $this->assertSame('Added Black', $changes[0]['to']);
+    }
+
+    public function test_unclassified_self_service_calls_do_not_create_empty_activity_entries(): void
+    {
+        $admin = Admin::create(['name' => 'No-op admin', 'email' => 'audit-no-op@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $request = Request::create('/api/admin/notifications/read-all', 'POST');
+        $request->setUserResolver(fn () => $admin);
+
+        app(AuditLogService::class)->recordAutomatic($request, null, []);
+
+        $this->assertSame(0, AuditLog::count());
+    }
+
+    public function test_models_without_a_name_field_keep_a_fallback_activity_label(): void
+    {
+        $admin = Admin::create(['name' => 'Label admin', 'email' => 'audit-label@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $notice = HomepageNotice::create(['text' => str_repeat('A', 80), 'enabled' => true]);
+        $request = Request::create("/api/admin/homepage/notices/{$notice->id}", 'POST');
+        $request->setUserResolver(fn () => $admin);
+        $before = $notice->getAttributes();
+        $notice->update(['enabled' => false]);
+
+        app(AuditLogService::class)->recordAutomatic($request, $notice, $before);
+
+        $this->assertSame(str_repeat('A', 59).'…', AuditLog::latest('id')->firstOrFail()->subject_label);
     }
 }

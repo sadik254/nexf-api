@@ -7,6 +7,7 @@ use App\Models\Seller;
 use App\Models\OrderItem;
 use App\Models\OrderStoreGroup;
 use App\Services\AuditLogService;
+use App\Services\ActivityLogSubjectResolver;
 use App\Services\SettingsActivitySnapshotService;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
@@ -34,8 +35,11 @@ class ActivityLogMiddleware
         $actor = $request->attributes->get('seller_staff') ?? $request->user();
         $isConsole = $actor instanceof Admin || $actor instanceof Seller || $request->attributes->has('seller_staff');
         if ($isConsole && $write && $response->getStatusCode() >= 200 && $response->getStatusCode() < 300 && ! $request->attributes->get('activity_logged')) {
-            if ($settingsBefore) app(AuditLogService::class)->recordSettings($request, $settingsBefore['label'], $settingsBefore['value'], app(SettingsActivitySnapshotService::class)->capture($request)['value'] ?? []);
-            else app(AuditLogService::class)->recordAutomatic($request, $subject, $before, $relatedBefore);
+            if ($settingsBefore) app(AuditLogService::class)->recordSettings($request, $settingsBefore['label'], $settingsBefore['value'], app(SettingsActivitySnapshotService::class)->capture($request)['value'] ?? [], $request->path() === 'api/admin/roles' ? 'roles.updated' : 'settings.updated');
+            else {
+                $subject ??= app(ActivityLogSubjectResolver::class)->fromResponse($request->path(), $response);
+                app(AuditLogService::class)->recordAutomatic($request, $subject, $before, $relatedBefore);
+            }
         }
 
         return $response;

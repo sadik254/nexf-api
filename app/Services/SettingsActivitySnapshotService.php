@@ -11,8 +11,12 @@ use App\Models\HomepageOfferSet;
 use App\Models\HomepageTrustBadge;
 use App\Models\ProductCategory;
 use App\Models\SellerShippingRate;
+use App\Models\Seller;
 use App\Models\ShippingMethod;
 use App\Models\SiteSetting;
+use App\Models\Store;
+use App\Models\RolePermission;
+use App\Models\PartnerPayoutAccount;
 use Illuminate\Http\Request;
 
 class SettingsActivitySnapshotService
@@ -21,7 +25,12 @@ class SettingsActivitySnapshotService
     {
         $path = $request->path();
         if ($path === 'api/admin/homepage/layout') return ['label' => 'Homepage layout', 'value' => SiteSetting::find('home_layout')?->payload ?? []];
+        if ($path === 'api/admin/house-store') return ['label' => 'Store settings', 'value' => Store::primary()?->only(['name','sku_prefix','support_email','support_phone','address_line','address_area','address_district','logo']) ?? []];
         if ($path === 'api/admin/site-info') return ['label' => 'Footer & info', 'value' => SiteSetting::find('footer')?->payload ?? []];
+        if ($path === 'api/admin/payment-accounts') return ['label' => 'Payment accounts', 'value' => SiteSetting::find('payment_accounts')?->payload ?? []];
+        if ($path === 'api/admin/popups') return ['label' => 'Popups', 'value' => SiteSetting::find('popups')?->payload ?? []];
+        if ($path === 'api/admin/roles') return ['label' => 'Roles', 'value' => RolePermission::query()->orderBy('role')->get()->mapWithKeys(fn (RolePermission $role) => ['id:'.$role->id => $role->role.' — '.implode(', ', $role->permissions ?? [])])->all()];
+        if ($path === 'api/admin/product-categories/taxonomy') return ['label' => 'Categories', 'value' => $this->named(ProductCategory::query()->orderBy('parent_id')->orderBy('sort_order')->get(), 'name')];
         if ($path === 'api/admin/wallet-rewards') return ['label' => 'Wallet rewards', 'value' => SiteSetting::find('wallet_rewards')?->payload ?? []];
         if (in_array($path, ['api/admin/fraud-guard/settings', 'api/seller/fraud-guard/settings'], true)) {
             $sellerId = $path === 'api/seller/fraud-guard/settings' ? $request->user()?->id : null;
@@ -40,8 +49,16 @@ class SettingsActivitySnapshotService
             if ($methods->isEmpty() && $sellerId !== null) $methods = SellerShippingRate::query()->where('seller_id', $sellerId)->with('shippingMethod:id,name')->get()->map(fn ($rate) => (object) ['id'=>$rate->shipping_method_id, 'name'=>$rate->shippingMethod?->name, 'charge'=>$rate->charge]);
             return ['label' => 'Delivery options', 'value' => $methods->mapWithKeys(fn ($row) => [(string)$row->id => trim(($row->name ?? 'Delivery').' — ৳'.number_format((float)($row->charge ?? 0), 2))])->all()];
         }
+        if ($path === 'api/seller/store') return ['label' => 'Store settings', 'value' => $this->seller($request)->only(['store_name','store_slug','support_email','support_phone','address_line','address_area','address_district','store_address','store_logo'])];
+        if ($path === 'api/seller/store-layout') return ['label' => 'Store page layout', 'value' => $this->seller($request)->store_layout ?? []];
+        if (in_array($path, ['api/seller/courier/steadfast', 'api/seller/courier/steadfast/delete'], true)) {
+            $seller = $this->seller($request);
+            return ['label' => 'Courier login', 'value' => ['connected' => $seller->steadfast_connected_at !== null, 'api_key_hint' => $seller->steadfast_api_key ? '••••'.substr((string) $seller->steadfast_api_key, -4) : null]];
+        }
+        if (str_starts_with($path, 'api/seller/payout-accounts')) return ['label' => 'Payout accounts', 'value' => $this->named(PartnerPayoutAccount::query()->where('seller_id', $this->seller($request)->id)->orderBy('id')->get(), 'account')];
         return null;
     }
 
     private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => ['id:'.$row->id => (string)$row->{$field}])->all(); }
+    private function seller(Request $request): Seller { return $request->user() instanceof Seller ? $request->user() : Seller::findOrFail($request->user()?->id); }
 }
