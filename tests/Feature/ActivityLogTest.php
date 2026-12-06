@@ -99,6 +99,18 @@ class ActivityLogTest extends TestCase
             ->assertJsonCount(1, 'entries.data')->assertJsonPath('entries.data.0.actor.name', 'Old log admin');
     }
 
+    public function test_activity_changes_are_always_returned_as_a_list_or_null(): void
+    {
+        $admin = Admin::create(['name' => 'Changes admin', 'email' => 'changes-admin@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $bad = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $admin->id, 'actor_name' => $admin->name, 'actor_role' => 'admin', 'action' => 'roles.updated', 'changes' => ['roles' => [['id' => 'admin']]], 'created_at' => now()]);
+        $gapped = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $admin->id, 'actor_name' => $admin->name, 'actor_role' => 'admin', 'action' => 'product.updated', 'changes' => [2 => ['label' => 'Status', 'from' => 'Draft', 'to' => 'Active']], 'created_at' => now()->subSecond()]);
+
+        $entries = collect($this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->json('entries.data'))->keyBy('id');
+        $this->assertNull($entries[$bad->id]['changes']);
+        $this->assertSame([['label' => 'Status', 'from' => 'Draft', 'to' => 'Active']], $entries[$gapped->id]['changes']);
+    }
+
     public function test_activity_entries_name_the_store_where_the_change_landed(): void
     {
         Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
