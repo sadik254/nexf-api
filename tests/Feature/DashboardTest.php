@@ -17,6 +17,38 @@ class DashboardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_sales_by_division_uses_delivery_district_and_respects_store_scope(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'division-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $seller = Seller::create([
+            'seller_name' => 'Seller', 'email' => 'division-seller@example.test', 'store_name' => 'Seller Store', 'store_slug' => 'division-seller-store',
+            'kyc_type' => 'nid', 'kyc_number' => 'division', 'kyc_document_url' => 'https://example.test/kyc', 'product_category' => 'General',
+            'status' => 'approved', 'is_active' => true, 'password' => 'password123',
+        ]);
+        $houseOrder = Order::create(['order_number' => 'DIV-HOUSE', 'status' => 'confirmed', 'payment_status' => 'paid', 'subtotal' => 100, 'total' => 170, 'shipping_charge' => 70, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka', 'shipping_district' => 'Dhaka']);
+        OrderItem::create(['order_id' => $houseOrder->id, 'product_name' => 'House item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 30, 'line_subtotal' => 100, 'line_cost' => 30, 'line_profit' => 70, 'fulfillment_status' => 'confirmed']);
+        $sellerOrder = Order::create(['order_number' => 'DIV-SELLER', 'status' => 'confirmed', 'payment_status' => 'paid', 'subtotal' => 50, 'total' => 120, 'shipping_charge' => 70, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Chittagong', 'shipping_district' => 'Chittagong']);
+        OrderItem::create(['order_id' => $sellerOrder->id, 'seller_id' => $seller->id, 'product_name' => 'Seller item', 'quantity' => 1, 'unit_selling_price' => 50, 'unit_buying_price' => 10, 'line_subtotal' => 50, 'line_cost' => 10, 'line_profit' => 40, 'fulfillment_status' => 'confirmed']);
+        $otherOrder = Order::create(['order_number' => 'DIV-OTHER', 'status' => 'confirmed', 'payment_status' => 'paid', 'subtotal' => 30, 'total' => 30, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Unknown', 'shipping_district' => 'Unknown district']);
+        OrderItem::create(['order_id' => $otherOrder->id, 'product_name' => 'Other item', 'quantity' => 1, 'unit_selling_price' => 30, 'unit_buying_price' => 10, 'line_subtotal' => 30, 'line_cost' => 10, 'line_profit' => 20, 'fulfillment_status' => 'confirmed']);
+        Order::create(['order_number' => 'DIV-CANCELLED', 'status' => 'cancelled', 'payment_status' => 'unpaid', 'subtotal' => 999, 'total' => 999, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka', 'shipping_district' => 'Dhaka']);
+
+        $adminToken = $admin->createToken('test', ['admin'])->plainTextToken;
+        $this->withToken($adminToken)->getJson('/api/admin/dashboard')
+            ->assertOk()->assertJsonPath('sales_by_division.0.division', 'Dhaka')
+            ->assertJsonPath('sales_by_division.0.revenue', 170)
+            ->assertJsonPath('sales_by_division.1.division', 'Chattogram')
+            ->assertJsonPath('sales_by_division.1.orders', 1)
+            ->assertJsonPath('sales_by_division.2.division', 'Other');
+        $this->withToken($adminToken)->getJson('/api/admin/dashboard?store=house')
+            ->assertOk()->assertJsonPath('sales_by_division.0.division', 'Dhaka')
+            ->assertJsonPath('sales_by_division.0.revenue', 100)
+            ->assertJsonCount(2, 'sales_by_division');
+        $sellerToken = $seller->createToken('test', ['seller'])->plainTextToken;
+        $sellerResponse = $this->withToken($sellerToken)->getJson('/api/seller/dashboard')->assertOk();
+        $this->assertSame([['division' => 'Chattogram', 'orders' => 1, 'revenue' => 50]], $sellerResponse->json('sales_by_division'));
+    }
+
     public function test_admin_and_seller_dashboards_return_correct_scoped_aggregates(): void
     {
         $category = ProductCategory::create(['name' => 'Clothing', 'slug' => 'clothing']);

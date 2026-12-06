@@ -17,6 +17,23 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
+    /** @var array<string, string> Bangladesh district name => division. */
+    private const DISTRICT_DIVISIONS = [
+        'bagerhat' => 'Khulna', 'bandarban' => 'Chattogram', 'barguna' => 'Barishal', 'barishal' => 'Barishal', 'barisal' => 'Barishal',
+        'bhola' => 'Barishal', 'bogura' => 'Rajshahi', 'bogra' => 'Rajshahi', 'brahmanbaria' => 'Chattogram', 'chandpur' => 'Chattogram',
+        'chapainawabganj' => 'Rajshahi', 'chattogram' => 'Chattogram', 'chittagong' => 'Chattogram', 'chuadanga' => 'Khulna', 'comilla' => 'Chattogram',
+        'cumilla' => 'Chattogram', "cox's bazar" => 'Chattogram', 'coxs bazar' => 'Chattogram', 'dhaka' => 'Dhaka', 'dinajpur' => 'Rangpur',
+        'faridpur' => 'Dhaka', 'feni' => 'Chattogram', 'gaibandha' => 'Rangpur', 'gazipur' => 'Dhaka', 'gopalganj' => 'Dhaka',
+        'habiganj' => 'Sylhet', 'jamalpur' => 'Mymensingh', 'jashore' => 'Khulna', 'jessore' => 'Khulna', 'jhalokati' => 'Barishal',
+        'jhenaidah' => 'Khulna', 'joypurhat' => 'Rajshahi', 'khagrachhari' => 'Chattogram', 'khulna' => 'Khulna', 'kishoreganj' => 'Dhaka',
+        'kurigram' => 'Rangpur', 'kushtia' => 'Khulna', 'lakshmipur' => 'Chattogram', 'lalmonirhat' => 'Rangpur', 'madaripur' => 'Dhaka',
+        'magura' => 'Khulna', 'manikganj' => 'Dhaka', 'meherpur' => 'Khulna', 'moulvibazar' => 'Sylhet', 'munshiganj' => 'Dhaka',
+        'mymensingh' => 'Mymensingh', 'naogaon' => 'Rajshahi', 'narail' => 'Khulna', 'narayanganj' => 'Dhaka', 'narsingdi' => 'Dhaka',
+        'natore' => 'Rajshahi', 'netrokona' => 'Mymensingh', 'nilphamari' => 'Rangpur', 'noakhali' => 'Chattogram', 'pabna' => 'Rajshahi',
+        'panchagarh' => 'Rangpur', 'patuakhali' => 'Barishal', 'pirojpur' => 'Barishal', 'rajbari' => 'Dhaka', 'rajshahi' => 'Rajshahi',
+        'rangamati' => 'Chattogram', 'rangpur' => 'Rangpur', 'satkhira' => 'Khulna', 'shariatpur' => 'Dhaka', 'sherpur' => 'Mymensingh',
+        'sirajganj' => 'Rajshahi', 'sunamganj' => 'Sylhet', 'sylhet' => 'Sylhet', 'tangail' => 'Dhaka', 'thakurgaon' => 'Rangpur',
+    ];
     public function admin(Request $request): JsonResponse
     {
         abort_unless($request->user() instanceof Admin, 403);
@@ -63,7 +80,7 @@ class DashboardController extends Controller
         return $payload;
     }
 
-    private function payload(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $previousFrom, CarbonImmutable $previousTo): array
+    private function payload(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $previousFrom, CarbonImmutable $previousTo, bool $houseOnly = false): array
     {
         $orders = $this->orders($seller)->whereBetween('orders.created_at', [$from, $to]);
         $previousOrders = $this->orders($seller)->whereBetween('orders.created_at', [$previousFrom, $previousTo]);
@@ -102,6 +119,7 @@ class DashboardController extends Controller
             'top_sellers' => $seller ? [] : $this->topSellers($from, $to),
             'sales_breakdown' => $this->salesBreakdown($seller, $from, $to),
             'top_categories' => $this->topCategories($seller, $from, $to),
+            'sales_by_division' => $this->salesByDivision($seller, $from, $to, $houseOnly),
             'recent_orders' => $this->recentOrders($seller),
             'inventory_alerts' => $this->inventoryAlerts($productQuery),
         ];
@@ -112,7 +130,7 @@ class DashboardController extends Controller
     {
         // Keep the full dashboard contract for the console, but replace the
         // store-card measurements with the actual house-store scope.
-        $payload = $this->payload(null, $from, $to, $previousFrom, $previousTo);
+        $payload = $this->payload(null, $from, $to, $previousFrom, $previousTo, true);
         $items = fn (CarbonImmutable $start, CarbonImmutable $end) => OrderItem::query()
             ->whereNull('seller_id')
             ->whereHas('order', fn (Builder $order) => $order->whereBetween('created_at', [$start, $end])->where('status', '!=', 'cancelled'));
@@ -282,6 +300,37 @@ class DashboardController extends Controller
             ->selectRaw('product_categories.id, product_categories.name, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
             ->groupBy('product_categories.id', 'product_categories.name')->orderByDesc('revenue')->limit(6)->get()
             ->map(fn ($row) => ['category_id' => $row->id, 'name' => $row->name, 'units_sold' => (int) $row->units_sold, 'revenue' => (float) $row->revenue])->all();
+    }
+
+    /** Sales geography comes from the delivery district, never visitor IP location. */
+    private function salesByDivision(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
+    {
+        if ($seller || $houseOnly) {
+            $items = OrderItem::query()
+                ->when($seller, fn (Builder $query) => $query->where('order_items.seller_id', $seller->id))
+                ->when($houseOnly, fn (Builder $query) => $query->whereNull('order_items.seller_id'))
+                ->whereHas('order', fn (Builder $order) => $order
+                    ->whereBetween('created_at', [$from, $to])
+                    ->where('status', '!=', 'cancelled')
+                    ->when($seller, fn (Builder $query) => $query->visibleToSeller()))
+                ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                ->selectRaw('orders.shipping_district, COUNT(DISTINCT order_items.order_id) as orders, SUM(order_items.line_subtotal) as revenue')
+                ->groupBy('orders.shipping_district')->get();
+        } else {
+            $items = Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')
+                ->selectRaw('shipping_district, COUNT(*) as orders, SUM(total) as revenue')
+                ->groupBy('shipping_district')->get();
+        }
+
+        return $items->map(function ($row): array {
+            $district = strtolower(trim((string) $row->shipping_district));
+            $division = self::DISTRICT_DIVISIONS[$district] ?? 'Other';
+            return ['division' => $division, 'orders' => (int) $row->orders, 'revenue' => (float) $row->revenue];
+        })->groupBy('division')->map(fn ($rows, string $division) => [
+            'division' => $division,
+            'orders' => (int) $rows->sum('orders'),
+            'revenue' => round((float) $rows->sum('revenue'), 2),
+        ])->sortByDesc('revenue')->values()->all();
     }
 
     private function recentOrders(?Seller $seller): array
