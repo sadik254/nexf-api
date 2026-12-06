@@ -12,6 +12,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Models\ProductVariation;
 use App\Services\AuditLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -50,6 +51,28 @@ class ActivityLogTest extends TestCase
         $this->assertSame('product.created', $entry->action);
         $this->assertSame('Created activity product', $entry->subject_label);
         $this->assertContains(['label' => 'Name', 'from' => null, 'to' => 'Created activity product'], $entry->changes);
+    }
+
+    public function test_nested_product_routes_log_the_innermost_record(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'nested-activity@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $seller = Seller::create(['seller_name' => 'Nested owner', 'email' => 'nested-owner@example.test', 'store_name' => 'Nested Store', 'store_slug' => 'nested-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $category = ProductCategory::create(['name' => 'Nested category', 'slug' => 'nested-category']);
+        $product = Product::create(['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Cotton Panjabi', 'slug' => 'cotton-panjabi', 'product_type' => 'variable', 'status' => 'draft']);
+        $variation = ProductVariation::create(['product_id' => $product->id, 'attributes' => ['Size' => 'XL', 'Color' => 'Blue'], 'sku' => 'OLD-SKU', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->postJson("/api/admin/sellers/{$seller->id}/products/{$product->id}", ['name' => 'Updated Panjabi'])->assertOk();
+        $productEntry = AuditLog::latest('id')->firstOrFail();
+        $this->assertSame('product', $productEntry->subject_type);
+        $this->assertSame('Updated Panjabi', $productEntry->subject_label);
+        $this->assertContains(['label' => 'Name', 'from' => 'Cotton Panjabi', 'to' => 'Updated Panjabi'], $productEntry->changes);
+
+        $this->withToken($token)->postJson("/api/admin/products/{$product->id}/variations/{$variation->id}", ['sku' => 'NEW-SKU'])->assertOk();
+        $variationEntry = AuditLog::latest('id')->firstOrFail();
+        $this->assertSame('product_variation', $variationEntry->subject_type);
+        $this->assertSame('Updated Panjabi - XL / Blue', $variationEntry->subject_label);
+        $this->assertContains(['label' => 'Sku', 'from' => 'OLD-SKU', 'to' => 'NEW-SKU'], $variationEntry->changes);
     }
 
     public function test_store_staff_cannot_read_activity_but_owner_can(): void

@@ -24,7 +24,7 @@ class ActivityLogMiddleware
         $models = $write ? collect($request->route()?->parameters() ?? [])->filter(fn ($value) => $value instanceof Model) : collect();
         $subject = $models->first(fn ($value) => $value instanceof OrderItem)
             ?? $models->first(fn ($value) => $value instanceof OrderStoreGroup)
-            ?? $models->first();
+            ?? $models->last();
         $before = $subject instanceof Model ? $subject->getAttributes() : [];
         $relatedBefore = $subject instanceof OrderStoreGroup
             ? $subject->items()->get(['id', 'product_name', 'variation_labels', 'fulfillment_status'])->keyBy('id')->map->getAttributes()->all()
