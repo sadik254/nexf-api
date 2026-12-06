@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Admin;
 use App\Models\AuditLog;
+use App\Models\Brand;
 use App\Models\HomepageNotice;
 use App\Models\Seller;
 use App\Models\Store;
 use App\Models\SellerStaff;
+use App\Models\SizeChart;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
@@ -132,6 +134,25 @@ class ActivityLogTest extends TestCase
         $entries = collect($this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->json('entries.data'))->keyBy('id');
         $this->assertNull($entries[$bad->id]['changes']);
         $this->assertSame([['label' => 'Status', 'from' => 'Draft', 'to' => 'Active']], $entries[$gapped->id]['changes']);
+    }
+
+    public function test_product_brand_and_size_chart_changes_use_related_names(): void
+    {
+        $admin = Admin::create(['name' => 'Catalog editor', 'email' => 'activity-product-relations@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $category = ProductCategory::create(['name' => 'Tops', 'slug' => 'activity-tops']);
+        $brand = Brand::create(['name' => 'NEXF Essentials', 'slug' => 'nexf-essentials']);
+        $chart = SizeChart::create(['name' => "Men's tops", 'url' => 'https://example.test/mens-tops.png']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Activity tee', 'slug' => 'activity-tee', 'product_type' => 'simple', 'status' => 'draft']);
+        $before = $product->fresh()->getAttributes();
+        $product->update(['brand_id' => $brand->id, 'size_chart_id' => $chart->id]);
+        $request = Request::create("/api/admin/products/{$product->id}", 'POST', ['brand_id' => $brand->id, 'size_chart_id' => $chart->id]);
+        $request->setUserResolver(fn () => $admin);
+
+        app(AuditLogService::class)->recordAutomatic($request, $product, $before);
+
+        $changes = AuditLog::latest('id')->firstOrFail()->changes;
+        $this->assertContains(['label' => 'Brand', 'from' => null, 'to' => 'NEXF Essentials'], $changes);
+        $this->assertContains(['label' => 'Size chart', 'from' => null, 'to' => "Men's tops"], $changes);
     }
 
     public function test_activity_entries_name_the_store_where_the_change_landed(): void
