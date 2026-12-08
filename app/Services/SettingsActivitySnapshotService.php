@@ -19,6 +19,7 @@ use App\Models\RolePermission;
 use App\Models\PartnerPayoutAccount;
 use App\Models\Product;
 use App\Models\ProductLot;
+use App\Models\ProductVariation;
 use Illuminate\Http\Request;
 
 class SettingsActivitySnapshotService
@@ -78,5 +79,32 @@ class SettingsActivitySnapshotService
 
     private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => ['id:'.$row->id => (string)$row->{$field}])->all(); }
     private function seller(Request $request): Seller { return $request->user() instanceof Seller ? $request->user() : Seller::findOrFail($request->user()?->id); }
-    private function stockCounts(Request $request): array { return collect($request->input('items', []))->mapWithKeys(function (array $item) { $product=Product::find($item['product_id']??null);$variationId=$item['variation_id']??null;$quantity=ProductLot::query()->when($variationId,fn($q)=>$q->where('variation_id',$variationId),fn($q)=>$q->where('product_id',$product?->id)->whereNull('variation_id'))->sum('quantity_remaining');$key='id:'.($product?->id??'unknown').':'.($variationId??'simple');return[$key=>($product?->name??'Product').' — '.$quantity.' in stock'];})->all(); }
+    private function stockCounts(Request $request): array {
+        $items = collect($request->input('items', []));
+        $products = Product::query()->whereIn('id', $items->pluck('product_id')->filter()->unique())->get()->keyBy('id');
+        $variations = ProductVariation::query()->whereIn('id', $items->pluck('variation_id')->filter()->unique())->get()->keyBy('id');
+
+        return $items->mapWithKeys(function (array $item) use ($products, $variations) {
+            $product = $products->get($item['product_id'] ?? null);
+            $variationId = $item['variation_id'] ?? null;
+            $variation = $variationId ? $variations->get($variationId) : null;
+            $quantity = ProductLot::query()->when($variationId, fn ($q) => $q->where('variation_id', $variationId), fn ($q) => $q->where('product_id', $product?->id)->whereNull('variation_id'))->sum('quantity_remaining');
+            $name = $product?->name ?? 'Product';
+            if ($variation && (int) $variation->product_id === (int) ($product?->id) && ($label = $this->variationLabel($product, $variation)) !== '') $name .= " ({$label})";
+            $key = 'id:'.($product?->id ?? 'unknown').':'.($variationId ?? 'simple');
+            return [$key => $name.' — '.$quantity.' in stock'];
+        })->all();
+    }
+
+    /** Match order-line labels and never expose raw internal vv-* option values. */
+    private function variationLabel(Product $product, ProductVariation $variation): string {
+        $groups = collect($product->option_groups ?? [])->keyBy(fn (array $group) => (string) ($group['key'] ?? ''));
+        return collect($variation->attributes ?? [])->map(function ($value, $key) use ($groups): ?string {
+            $raw = (string) $value;
+            $group = $groups->get((string) $key);
+            $label = collect($group['values'] ?? [])->firstWhere('value', $raw)['label'] ?? null;
+            if ($label !== null && $label !== '') return (string) $label;
+            return preg_match('/^vv-\d+$/i', $raw) ? null : ($raw !== '' ? $raw : null);
+        })->filter()->implode(' / ');
+    }
 }

@@ -155,6 +155,27 @@ class ActivityLogTest extends TestCase
         $this->assertContains(['label' => 'Size chart', 'from' => null, 'to' => "Men's tops"], $changes);
     }
 
+    public function test_stock_count_activity_names_each_variation_with_its_label(): void
+    {
+        $admin = Admin::create(['name' => 'Inventory editor', 'email' => 'activity-stock-counts@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $category = ProductCategory::create(['name' => 'Polos', 'slug' => 'activity-polos']);
+        $product = Product::create([
+            'category_id' => $category->id, 'name' => 'Premium Polo', 'slug' => 'activity-polo', 'product_type' => 'variable', 'status' => 'active',
+            'option_groups' => [['key' => 'vg-size', 'label' => 'Size', 'display_type' => 'button', 'values' => [['value' => 'vv-6', 'label' => 'M']]]],
+        ]);
+        $variation = ProductVariation::create(['product_id' => $product->id, 'attributes' => ['vg-size' => 'vv-6'], 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->postJson('/api/admin/inventory/counts', [
+            'items' => [['product_id' => $product->id, 'variation_id' => $variation->id, 'available_quantity' => 20]],
+            'reason' => 'count_correction',
+        ])->assertOk();
+
+        $entry = AuditLog::query()->where('path', 'api/admin/inventory/counts')->latest('id')->firstOrFail();
+        $this->assertContains(['label' => 'Stock counts', 'from' => 'Premium Polo (M) — 0 in stock', 'to' => 'Premium Polo (M) — 20 in stock'], $entry->changes);
+        $this->assertStringNotContainsString('vv-6', json_encode($entry->changes));
+    }
+
     public function test_activity_entries_name_the_store_where_the_change_landed(): void
     {
         Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
