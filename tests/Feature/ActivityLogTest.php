@@ -176,6 +176,23 @@ class ActivityLogTest extends TestCase
         $this->assertStringNotContainsString('vv-6', json_encode($entry->changes));
     }
 
+    public function test_role_activity_keeps_full_permission_lists(): void
+    {
+        $admin = Admin::create(['name' => 'Permissions editor', 'email' => 'activity-role-length@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $old = 'admin — '.implode(', ', array_fill(0, 40, 'orders.view'));
+        $new = 'admin — '.implode(', ', array_fill(0, 40, 'orders.manage'));
+        $request = Request::create('/api/admin/roles', 'POST');
+        $request->setUserResolver(fn () => $admin);
+
+        app(AuditLogService::class)->recordSettings($request, 'Roles', ['id:admin' => $old], ['id:admin' => $new], 'roles.updated');
+
+        $change = AuditLog::latest('id')->firstOrFail()->changes[0];
+        $this->assertSame('Roles', $change['label']);
+        $this->assertSame($old, $change['from']);
+        $this->assertSame($new, $change['to']);
+        $this->assertGreaterThan(200, mb_strlen($change['to']));
+    }
+
     public function test_activity_entries_name_the_store_where_the_change_landed(): void
     {
         Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
