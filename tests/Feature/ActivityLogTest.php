@@ -124,6 +124,25 @@ class ActivityLogTest extends TestCase
             ->assertJsonCount(1, 'entries.data')->assertJsonPath('entries.data.0.actor.name', 'Old log admin');
     }
 
+    public function test_activity_entries_and_people_use_an_existing_login_current_name(): void
+    {
+        $viewer = Admin::create(['name' => 'Viewer', 'email' => 'activity-name-viewer@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $renamedAdmin = Admin::create(['name' => 'Siddiq Arman', 'email' => 'activity-name-admin@example.test', 'password' => 'password123', 'role' => 'admin']);
+        $seller = Seller::create(['seller_name' => 'Owner', 'email' => 'activity-name-owner@example.test', 'store_name' => 'Name Store', 'store_slug' => 'name-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $renamedStaff = SellerStaff::create(['seller_id' => $seller->id, 'name' => 'Rafi Ahmed', 'email' => 'activity-name-staff@example.test', 'password' => 'password123', 'status' => 'active']);
+        $adminEntry = AuditLog::create(['actor_type' => 'admin', 'actor_id' => $renamedAdmin->id, 'actor_name' => 'Arman', 'actor_role' => 'admin', 'action' => 'product.updated', 'created_at' => now()]);
+        $staffEntry = AuditLog::create(['actor_type' => 'seller_staff', 'actor_id' => $renamedStaff->id, 'actor_name' => 'Rafi', 'actor_role' => 'seller_staff', 'store_id' => $seller->id, 'action' => 'product.updated', 'created_at' => now()->subSecond()]);
+
+        $token = $viewer->createToken('test', ['admin'])->plainTextToken;
+        $response = $this->withToken($token)->getJson('/api/admin/activity-log')->assertOk()->json();
+        $entries = collect($response['entries']['data'])->keyBy('id');
+        $people = collect($response['people'])->keyBy('key');
+        $this->assertSame('Siddiq Arman', $entries[$adminEntry->id]['actor']['name']);
+        $this->assertSame('Rafi Ahmed', $entries[$staffEntry->id]['actor']['name']);
+        $this->assertSame('Siddiq Arman', $people["admin:{$renamedAdmin->id}"]['name']);
+        $this->assertSame('Rafi Ahmed', $people["seller_staff:{$renamedStaff->id}"]['name']);
+    }
+
     public function test_activity_changes_are_always_returned_as_a_list_or_null(): void
     {
         $admin = Admin::create(['name' => 'Changes admin', 'email' => 'changes-admin@example.test', 'password' => 'password123', 'role' => 'admin']);
