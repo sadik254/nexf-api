@@ -41,6 +41,9 @@ class SettingsActivitySnapshotService
     public function capture(Request $request): ?array
     {
         $path = $request->path();
+        // ActivityLogMiddleware runs before the route's auth middleware. Resolve
+        // a seller token directly and otherwise leave authentication to the route.
+        if (str_starts_with($path, 'api/seller/') && ! $this->seller($request)) return null;
         if ($path === 'api/admin/homepage/layout') return ['label' => 'Homepage layout', 'value' => SiteSetting::find('home_layout')?->payload ?? []];
         if ($path === 'api/admin/house-store') return ['label' => 'Store settings', 'value' => Store::primary()?->only(['name','sku_prefix','support_email','support_phone','address_line','address_area','address_district','logo']) ?? []];
         if ($path === 'api/admin/site-info') return ['label' => 'Footer & info', 'value' => SiteSetting::find('footer')?->payload ?? []];
@@ -62,7 +65,7 @@ class SettingsActivitySnapshotService
         if ($path === 'api/admin/product-categories/reorder') return ['label' => 'Category order', 'value' => $this->named(ProductCategory::query()->whereNull('parent_id')->orderBy('sort_order')->get(), 'name')];
         if (preg_match('~^api/admin/homepage/offer-sets/\d+/blocks/reorder$~', $path) && ($set = $request->route('offerSet')) instanceof HomepageOfferSet) return ['label' => 'Offer block order', 'value' => $this->named($set->blocks()->orderBy('slot')->get(), 'title')];
         if (str_ends_with($path, '/delivery-rates') || $path === 'api/admin/platform-delivery-rates') {
-            $sellerId = $request->route('seller')?->id ?? ($path === 'api/seller/delivery-rates' ? $request->user()?->id : null);
+            $sellerId = $request->route('seller')?->id ?? ($path === 'api/seller/delivery-rates' ? $this->seller($request)?->id : null);
             $methods = ShippingMethod::query()->where('is_store_option', true)->where('seller_id', $sellerId)->orderBy('sort_order')->get();
             if ($methods->isEmpty() && $sellerId !== null) $methods = SellerShippingRate::query()->where('seller_id', $sellerId)->with('shippingMethod:id,name')->get()->map(fn ($rate) => (object) ['id'=>$rate->shipping_method_id, 'name'=>$rate->shippingMethod?->name, 'charge'=>$rate->charge]);
             return ['label' => 'Delivery options', 'value' => $methods->mapWithKeys(fn ($row) => [(string)$row->id => trim(($row->name ?? 'Delivery').' — ৳'.number_format((float)($row->charge ?? 0), 2))])->all()];
@@ -78,7 +81,12 @@ class SettingsActivitySnapshotService
     }
 
     private function named($rows, string $field): array { return $rows->mapWithKeys(fn ($row) => ['id:'.$row->id => (string)$row->{$field}])->all(); }
-    private function seller(Request $request): Seller { return $request->user() instanceof Seller ? $request->user() : Seller::findOrFail($request->user()?->id); }
+    private function seller(Request $request): ?Seller
+    {
+        $user = $request->user() ?? $request->user('sanctum');
+        if ($user instanceof Seller) return $user;
+        return $user?->seller instanceof Seller ? $user->seller : null;
+    }
     private function stockCounts(Request $request): array {
         $items = collect($request->input('items', []));
         $products = Product::query()->whereIn('id', $items->pluck('product_id')->filter()->unique())->get()->keyBy('id');
