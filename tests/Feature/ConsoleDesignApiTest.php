@@ -106,6 +106,7 @@ class ConsoleDesignApiTest extends TestCase
         $this->withToken($token)->postJson('/api/admin/homepage/notices/reorder', ['ids' => [$a->id, $a->id]])->assertUnprocessable();
         $this->assertSame([$b->id, $a->id], HomepageNotice::orderBy('sort_order')->pluck('id')->all());
         $admin->update(['role' => 'admin']);
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($token)->postJson('/api/admin/homepage/notices/reorder', ['ids' => [$a->id, $b->id]])->assertForbidden();
     }
 

@@ -18,6 +18,7 @@ class HomepageTrustBadgeTest extends TestCase
             ['icon' => 'Truck', 'label' => 'Fast delivery', 'tone' => 'blue', 'hidden' => false],
             ['icon' => 'Crown', 'label' => 'Draft', 'tone' => 'pink', 'hidden' => true],
         ]];
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($admin->createToken('test', ['admin:basic'])->plainTextToken)->postJson('/api/admin/homepage/trust-badges', $payload)->assertForbidden();
         $token = $super->createToken('test', ['admin:basic'])->plainTextToken;
         $this->withToken($token)->postJson('/api/admin/homepage/trust-badges', $payload)->assertOk()->assertJsonCount(2);

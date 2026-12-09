@@ -34,6 +34,7 @@ class SitePopupTest extends TestCase
 
         $admin = $this->token('admin');
         $superAdmin = $this->token('super_admin');
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($admin)->postJson('/api/admin/popups', ['popups' => [$this->popup()]])->assertForbidden();
         $this->withToken($superAdmin)->postJson('/api/admin/popups', ['popups' => [$this->popup(['name' => 'super_admin'])]])
             ->assertOk()->assertJsonPath('0.name', 'super_admin');

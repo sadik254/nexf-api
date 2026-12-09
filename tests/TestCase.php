@@ -3,10 +3,19 @@
 namespace Tests;
 
 use App\Models\AuditLog;
+use App\Models\RolePermission;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\Cache;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function revokeRolePermissions(string $role, string ...$keys): void
+    {
+        $current = RolePermission::where('role', $role)->value('permissions') ?? config("rbac.defaults.{$role}", []);
+        RolePermission::updateOrCreate(['role' => $role], ['permissions' => array_values(array_diff($current, $keys))]);
+        Cache::forget("rbac.{$role}");
+    }
+
     public function call($method, $uri, $parameters = [], $cookies = [], $files = [], $server = [], $content = null)
     {
         $beforeId = $this->shouldCaptureActivityGaps() ? (int) (AuditLog::max('id') ?? 0) : 0;

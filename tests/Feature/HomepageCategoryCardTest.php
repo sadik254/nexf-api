@@ -20,6 +20,7 @@ class HomepageCategoryCardTest extends TestCase
             ['category_id' => $category->id, 'name' => 'Coats', 'caption' => 'Warm layers', 'href' => '/shop?category=coats', 'image' => '/assets/category/men.png', 'mobile_image' => null, 'cta' => 'Shop Now', 'theme' => 'blue', 'hidden' => false],
             ['category_id' => null, 'name' => 'Hidden', 'caption' => null, 'href' => '/shop', 'image' => '/assets/category/women.png', 'mobile_image' => null, 'cta' => null, 'theme' => 'pink', 'hidden' => true],
         ];
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($admin->createToken('test', ['admin:basic'])->plainTextToken)
             ->postJson('/api/admin/homepage/category-cards', ['cards' => $cards])->assertForbidden();
         $token = $super->createToken('test', ['admin:basic'])->plainTextToken;

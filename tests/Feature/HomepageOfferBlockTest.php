@@ -15,6 +15,7 @@ class HomepageOfferBlockTest extends TestCase
         $admin = Admin::create(['name' => 'Admin', 'email' => 'admin-offer@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
         $super = Admin::create(['name' => 'Super', 'email' => 'super-offer@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
         $this->getJson('/api/homepage/offer-blocks')->assertOk()->assertJsonCount(7);
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($admin->createToken('test', ['admin:basic'])->plainTextToken)
             ->postJson('/api/admin/homepage/offer-blocks/1', ['title' => 'Updated'])->assertForbidden();
         $token = $super->createToken('test', ['admin:basic'])->plainTextToken;

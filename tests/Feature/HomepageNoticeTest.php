@@ -17,6 +17,7 @@ class HomepageNoticeTest extends TestCase
         $adminToken = $admin->createToken('test', ['admin:basic'])->plainTextToken;
         $superToken = $super->createToken('test', ['admin:basic'])->plainTextToken;
 
+        $this->revokeRolePermissions('admin', 'storefront.edit');
         $this->withToken($adminToken)->postJson('/api/admin/homepage/notices', ['text' => 'Not allowed'])->assertForbidden();
         $firstId = $this->withToken($superToken)->postJson('/api/admin/homepage/notices', ['text' => 'Free delivery', 'enabled' => true])->assertCreated()->json('id');
         $secondId = $this->withToken($superToken)->postJson('/api/admin/homepage/notices', ['text' => 'Private draft', 'enabled' => false])->assertCreated()->json('id');

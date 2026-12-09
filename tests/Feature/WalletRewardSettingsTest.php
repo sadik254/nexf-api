@@ -33,6 +33,7 @@ class WalletRewardSettingsTest extends TestCase
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'rewards-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
         $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $this->revokeRolePermissions('admin', 'rewards.manage');
         $this->withToken($token)->getJson('/api/admin/wallet-rewards')->assertForbidden()->assertJsonPath('permission', 'rewards.manage');
 
         $super = Admin::create(['name' => 'Super', 'email' => 'rewards-validate@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

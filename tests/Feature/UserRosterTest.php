@@ -41,8 +41,8 @@ class UserRosterTest extends TestCase
 
     public function test_user_roster_requires_manage_admins_ability(): void
     {
-        $admin = Admin::create(['name' => 'Limited admin', 'email' => 'limited-admin@example.test', 'password' => 'password123', 'role' => 'admin']);
-        $this->withToken($admin->createToken('test', ['admin:basic'])->plainTextToken)
+        $staff = Admin::create(['name' => 'Limited staff', 'email' => 'limited-staff@example.test', 'password' => 'password123', 'role' => 'staff']);
+        $this->withToken($staff->createToken('test', ['admin:basic'])->plainTextToken)
             ->getJson('/api/admin/user-roster')->assertForbidden();
     }
 }

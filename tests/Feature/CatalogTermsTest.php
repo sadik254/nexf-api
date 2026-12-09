@@ -25,16 +25,15 @@ class CatalogTermsTest extends TestCase
         $sellerToken = $seller->createToken('test', ['seller:basic'])->plainTextToken;
 
         $brandId = $this->withToken($superToken)->postJson('/api/admin/brands', ['name' => 'NEXF Original'])->assertCreated()->json('id');
-        // Taxonomy is a platform permission. Sellers can assign these records
-        // to their own products, but cannot create global brands/tags/categories.
+        // Product editors can add a term while filling in their own product.
         $tagId = $this->withToken($adminToken)->postJson('/api/admin/product-tags', ['name' => ' Featured '])->assertCreated()->assertJsonPath('name', 'Featured')->json('id');
-        $this->withToken($sellerToken)->postJson('/api/seller/product-tags', ['name' => 'No access'])->assertForbidden();
+        $this->withToken($sellerToken)->postJson('/api/seller/product-tags', ['name' => 'Seller tag'])->assertCreated();
         $this->withToken($sellerToken)->postJson('/api/admin/product-tags', ['name' => 'No access'])->assertForbidden();
         $this->withToken($sellerToken)->postJson('/api/admin/brands', ['name' => 'No access'])->assertForbidden();
         $this->getJson('/api/store/brands')->assertOk()->assertJsonPath('0.slug', 'nexf-original');
 
-        $this->withToken($sellerToken)->postJson('/api/seller/product-brands', ['name' => 'No access'])->assertForbidden();
-        $this->withToken($sellerToken)->postJson('/api/seller/product-category-options', ['name' => 'No access'])->assertForbidden();
+        $this->withToken($sellerToken)->postJson('/api/seller/product-brands', ['name' => 'Seller brand'])->assertCreated();
+        $this->withToken($sellerToken)->postJson('/api/seller/product-category-options', ['name' => 'Seller category'])->assertCreated();
 
         $productId = $this->withToken($sellerToken)->postJson('/api/seller/products', [
             'category_id' => $category->id, 'brand_id' => $brandId, 'tag_ids' => [$tagId],
