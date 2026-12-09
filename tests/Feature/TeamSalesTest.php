@@ -15,11 +15,11 @@ class TeamSalesTest extends TestCase
     {
         $owner = Admin::create(['name' => 'Owner', 'email' => 'team-owner@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
         $moderator = Admin::create(['name' => 'Rafi', 'email' => 'team-moderator@example.test', 'password' => 'password123', 'role' => 'moderator', 'is_active' => true]);
-        $this->order($moderator, 'NEXF-TEAM-1', 'delivered', 100, now()->setTimezone('Asia/Dhaka'));
-        $this->order($moderator, 'NEXF-TEAM-2', 'completed', 200, now()->setTimezone('Asia/Dhaka'));
-        $this->order($moderator, 'NEXF-TEAM-3', 'cancelled', 300, now()->setTimezone('Asia/Dhaka'));
-        $this->order(null, 'NEXF-TEAM-4', 'delivered', 400, now()->setTimezone('Asia/Dhaka'));
-        $this->order($moderator, 'NEXF-TEAM-OLD', 'delivered', 500, now()->subDays(2)->setTimezone('Asia/Dhaka'));
+        $this->order($moderator, 'NEXF-TEAM-1', 'delivered', 100, now());
+        $this->order($moderator, 'NEXF-TEAM-2', 'completed', 200, now());
+        $this->order($moderator, 'NEXF-TEAM-3', 'cancelled', 300, now());
+        $this->order(null, 'NEXF-TEAM-4', 'delivered', 400, now());
+        $this->order($moderator, 'NEXF-TEAM-OLD', 'delivered', 500, now()->subDays(2));
 
         $token = $owner->createToken('test', ['admin'])->plainTextToken;
         $today = now('Asia/Dhaka')->toDateString();
