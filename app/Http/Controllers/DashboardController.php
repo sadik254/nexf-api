@@ -6,8 +6,10 @@ use App\Models\Admin;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderStoreGroup;
 use App\Models\Product;
 use App\Models\Review;
+use App\Models\ReturnRequest;
 use App\Models\Seller;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
@@ -117,7 +119,7 @@ class DashboardController extends Controller
             'order_pipeline' => $this->pipeline($seller, $from, $to),
             'top_products' => $this->topProducts($seller, $from, $to),
             'top_sellers' => $seller ? [] : $this->topSellers($from, $to),
-            'sales_breakdown' => $this->salesBreakdown($seller, $from, $to),
+            'sales_breakdown' => $this->salesBreakdown($seller, $from, $to, $houseOnly),
             'top_categories' => $this->topCategories($seller, $from, $to),
             'sales_by_division' => $this->salesByDivision($seller, $from, $to, $houseOnly),
             'recent_orders' => $this->recentOrders($seller),
@@ -282,14 +284,45 @@ class DashboardController extends Controller
             ])->all();
     }
 
-    private function salesBreakdown(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
+    private function salesBreakdown(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
     {
-        $items = $this->items($seller)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'));
+        $items = $this->items($seller)
+            ->when($houseOnly, fn (Builder $query) => $query->whereNull('order_items.seller_id'))
+            ->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'));
         $gross = (float) (clone $items)->sum('line_subtotal');
         $profit = (float) (clone $items)->sum('line_profit');
-        $discounts = $seller ? 0 : (float) Order::whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('discount_total');
-        $shipping = $seller ? 0 : (float) Order::whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('shipping_charge');
-        return ['gross_sales' => round($gross, 2), 'discounts' => round($discounts, 2), 'net_sales' => round($gross - $discounts, 2), 'shipping' => round($shipping, 2), 'total_sales' => round($gross - $discounts + $shipping, 2), 'profit' => round($profit, 2)];
+        $returns = ReturnRequest::query()
+            ->with('item:id,quantity,line_subtotal,line_cost,line_profit')
+            ->where('status', 'refunded')
+            ->whereBetween('completed_at', [$from, $to])
+            ->when($seller, fn (Builder $query) => $query->where('seller_id', $seller->id))
+            ->when($houseOnly, fn (Builder $query) => $query->whereNull('seller_id'))
+            ->get();
+        $returnTotal = (float) $returns->sum(fn (ReturnRequest $return) => (float) $return->refund_amount);
+        $returnedProfit = (float) $returns->sum(function (ReturnRequest $return): float {
+            $item = $return->item;
+            if (! $item || (int) $item->quantity <= 0) return 0.0;
+
+            return (float) $item->line_profit * min(1, (int) $return->quantity / (int) $item->quantity);
+        });
+        $orderScope = fn (Builder $query) => $query->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled');
+        $discounts = $seller
+            ? (float) \App\Models\CouponRedemption::query()
+                ->whereHas('order', $orderScope)
+                ->whereHas('coupon', fn (Builder $coupon) => $coupon->where('seller_id', $seller->id)
+                    ->where(fn (Builder $shipping) => $shipping->where('discount_kind', '!=', 'shipping')->where('applies_to', '!=', 'shipping')))
+                ->sum('discount_amount')
+            : (float) Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('discount_total');
+        $shipping = $seller
+            ? (float) OrderStoreGroup::query()->where('seller_id', $seller->id)->where('status', '!=', 'cancelled')
+                ->whereHas('order', fn (Builder $order) => $order->visibleToSeller()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('shipping_charge')
+            : ($houseOnly
+                ? (float) OrderStoreGroup::query()->where('ships_by', 'nexf')->where('status', '!=', 'cancelled')
+                    ->whereHas('order', fn (Builder $order) => $order->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('shipping_charge')
+                : (float) Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('shipping_charge'));
+        $netSales = $gross - $discounts - $returnTotal;
+
+        return ['gross_sales' => round($gross, 2), 'discounts' => round($discounts, 2), 'returns' => round($returnTotal, 2), 'net_sales' => round($netSales, 2), 'shipping' => round($shipping, 2), 'total_sales' => round($netSales + $shipping, 2), 'profit' => round($profit - $returnedProfit, 2)];
     }
 
     private function topCategories(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
