@@ -15,6 +15,7 @@ class Store extends Model
         'sku_prefix',
         'support_email',
         'support_phone',
+        'default_order_note',
         'address_line',
         'address_area',
         'address_district',

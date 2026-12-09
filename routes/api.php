@@ -544,7 +544,7 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::post('/payout-accounts/{account}', fn (Request $request, int $account) => app(PartnerPayoutController::class)->saveAccount($request, 'seller', $account))->middleware('perm:dashboard.view');
     Route::post('/payout-accounts/{account}/select', fn (Request $request, int $account) => app(PartnerPayoutController::class)->selectAccount($request, 'seller', $account))->middleware('perm:dashboard.view');
     Route::post('/payout-accounts/{account}/delete', fn (Request $request, int $account) => app(PartnerPayoutController::class)->deleteAccount($request, 'seller', $account))->middleware('perm:dashboard.view');
-    Route::post('/store', [SellerController::class, 'updateStore'])->middleware('perm:store.profile');
+    Route::post('/store', [SellerController::class, 'updateStore'])->middleware('perm:store.profile,store.default_order_note');
     Route::get('/courier', [SellerCourierController::class, 'show'])->middleware('perm:store.profile');
     Route::post('/courier/steadfast', [SellerCourierController::class, 'connect'])->middleware('perm:store.profile');
     Route::post('/courier/steadfast/delete', [SellerCourierController::class, 'disconnect'])->middleware('perm:store.profile');

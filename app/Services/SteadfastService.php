@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\OrderStoreGroup;
 use App\Models\Seller;
+use App\Models\Store;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -14,6 +16,8 @@ use Illuminate\Validation\ValidationException;
  */
 class SteadfastService
 {
+    private const MAX_NOTE_LENGTH = 480;
+
     public function __construct(private SubOrderService $subOrders) {}
 
     /** @param iterable<OrderStoreGroup> $groups */
@@ -96,7 +100,7 @@ class SteadfastService
     /** The consignment for one group, or why it can't be booked. */
     private function parcel(OrderStoreGroup $group): array|string
     {
-        $group->loadMissing(['order.customer', 'items']);
+        $group->loadMissing(['order.customer', 'items', 'seller']);
         $order = $group->order;
         $phone = preg_replace('/\D+/', '', (string) $order->shipping_phone);
         if (strlen($phone) !== 11) return 'A valid 11-digit phone number is required for SteadFast delivery.';
@@ -108,11 +112,30 @@ class SteadfastService
             'recipient_email' => $order->customer?->email,
             'recipient_address' => $order->shipping_address,
             'cod_amount' => (float) $group->cod_amount,
-            'note' => $order->notes,
+            'note' => $this->courierNote(
+                $order->notes,
+                $group->ships_by === 'seller'
+                    ? $group->seller?->default_order_note
+                    : Store::primary()?->default_order_note,
+            ),
             'item_description' => $this->subOrders->itemDescription($group),
             'total_lot' => (int) $group->items->where('fulfillment_status', '!=', 'cancelled')->sum('quantity'),
             'delivery_type' => 0,
         ];
+    }
+
+    /** Preserve the store's full instruction if Steadfast's 480-character note limit is reached. */
+    private function courierNote(?string $customerNote, ?string $defaultNote): ?string
+    {
+        $customerNote = trim((string) $customerNote);
+        $defaultNote = trim((string) $defaultNote);
+        if ($defaultNote === '') return $customerNote !== '' ? $customerNote : null;
+        if ($customerNote === '') return $defaultNote;
+
+        $availableForCustomer = self::MAX_NOTE_LENGTH - Str::length($defaultNote) - 3;
+        if ($availableForCustomer <= 0) return Str::limit($defaultNote, self::MAX_NOTE_LENGTH, '');
+
+        return Str::limit($customerNote, $availableForCustomer, '') . ' | ' . $defaultNote;
     }
 
     /** Whether a store has connected its own Steadfast account. */

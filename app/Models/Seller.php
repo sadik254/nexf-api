@@ -33,6 +33,7 @@ class Seller extends Authenticatable
         'product_category',
         'support_email',
         'support_phone',
+        'default_order_note',
         'city',
         'country',
         'status',
