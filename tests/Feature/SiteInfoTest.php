@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\SiteSetting;
+use App\Models\Store;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -43,5 +45,40 @@ class SiteInfoTest extends TestCase
 
         $this->withToken($token)->postJson('/api/admin/site-info', $payload)
             ->assertOk()->assertJsonPath('name', '')->assertJsonPath('footerColumns', []);
+    }
+
+    public function test_public_footer_falls_back_to_the_primary_store_contact_details(): void
+    {
+        Store::create([
+            'setup_key' => Store::PRIMARY_KEY,
+            'name' => 'NEXF Store',
+            'support_email' => 'support@nexf.test',
+            'support_phone' => '01712345678',
+            'store_address' => 'House 1, Dhaka',
+        ]);
+        SiteSetting::create(['key' => 'footer', 'payload' => [
+            'name' => '',
+            'email' => '',
+            'helpline' => '',
+            'address' => '',
+            'blurb' => 'Saved footer text',
+        ]]);
+
+        $this->getJson('/api/site-info')->assertOk()
+            ->assertJsonPath('name', 'NEXF Store')
+            ->assertJsonPath('email', 'support@nexf.test')
+            ->assertJsonPath('helpline', '01712345678')
+            ->assertJsonPath('address', 'House 1, Dhaka')
+            ->assertJsonPath('blurb', 'Saved footer text')
+            ->assertJsonPath('socials', [])
+            ->assertJsonPath('footerColumns', []);
+
+        SiteSetting::query()->where('key', 'footer')->update(['payload' => ['name' => 'Footer name', 'email' => 'footer@nexf.test']]);
+
+        $this->getJson('/api/site-info')->assertOk()
+            ->assertJsonPath('name', 'Footer name')
+            ->assertJsonPath('email', 'footer@nexf.test')
+            ->assertJsonPath('helpline', '01712345678')
+            ->assertJsonPath('address', 'House 1, Dhaka');
     }
 }
