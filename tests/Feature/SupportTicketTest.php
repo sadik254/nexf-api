@@ -8,12 +8,17 @@ use App\Models\ConsoleNotification;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
-use App\Models\ReturnRequest;
 use App\Models\Reseller;
+use App\Models\ReturnRequest;
 use App\Models\Seller;
 use App\Models\SellerStaff;
 use App\Models\SupportTicket;
+use App\Services\MediaUploadService;
 use App\Services\SupportInboxService;
+use DirectoryTree\ImapEngine\MailboxInterface;
+use DirectoryTree\ImapEngine\Testing\FakeFolder;
+use DirectoryTree\ImapEngine\Testing\FakeMailbox;
+use DirectoryTree\ImapEngine\Testing\FakeMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -120,7 +125,9 @@ class SupportTicketTest extends TestCase
         $customerTicket = SupportTicket::create(['customer_id' => $customer->id, 'category' => 'Account', 'subject' => 'Customer ticket']);
         $resellerTicket = SupportTicket::create(['reseller_id' => $reseller->id, 'category' => 'Account', 'subject' => 'Reseller ticket']);
         $guestTicket = SupportTicket::create(['guest_name' => 'Guest One', 'guest_email' => 'resolved-guest@example.test', 'category' => 'Contact', 'subject' => 'Guest ticket']);
-        foreach ([$customerTicket, $resellerTicket, $guestTicket] as $ticket) $ticket->update(['reference' => 'SUP-'.str_pad((string) $ticket->id, 5, '0', STR_PAD_LEFT)]);
+        foreach ([$customerTicket, $resellerTicket, $guestTicket] as $ticket) {
+            $ticket->update(['reference' => 'SUP-'.str_pad((string) $ticket->id, 5, '0', STR_PAD_LEFT)]);
+        }
         $adminToken = $admin->createToken('test', ['admin'])->plainTextToken;
 
         foreach ([$customerTicket, $resellerTicket, $guestTicket] as $ticket) {
@@ -132,7 +139,7 @@ class SupportTicketTest extends TestCase
                 && $mail->subjectLine === "Your support ticket is resolved [{$customerTicket->reference}]"
                 && $mail->data['button']['url'] === 'https://nexflifestyle.test/account/support';
         });
-        Mail::assertSent(NoticeMail::class, function (NoticeMail $mail) use ($resellerTicket): bool {
+        Mail::assertSent(NoticeMail::class, function (NoticeMail $mail): bool {
             return $mail->hasTo('resolved-reseller@example.test')
                 && $mail->data['button']['url'] === 'https://nexflifestyle.test/dashboard/support';
         });
@@ -224,6 +231,49 @@ class SupportTicketTest extends TestCase
 
         // Emails sent before the Message-ID flow retain their subject token.
         $this->assertTrue($inbox->ingest('guest@example.test', "Re: Need help [SUP-00001-{$ticket->reply_token}]", 'Legacy reply', '<guest-reply-legacy@example.test>'));
+    }
+
+    public function test_support_inbox_reads_unseen_replies_without_the_php_imap_extension(): void
+    {
+        $ticket = SupportTicket::create(['guest_name' => 'Guest', 'guest_email' => 'engine@example.test', 'category' => 'Contact', 'subject' => 'IMAP engine']);
+        $ticket->update(['reference' => 'SUP-00004']);
+        config()->set('support.inbox', [
+            'host' => 'imap.example.test',
+            'port' => 993,
+            'encryption' => 'ssl',
+            'username' => 'support@example.test',
+            'password' => 'secret',
+            'mailbox' => 'INBOX',
+        ]);
+
+        $message = new FakeMessage(1, [], implode("\r\n", [
+            'From: engine@example.test',
+            'Subject: Re: IMAP engine [SUP-00004]',
+            'Message-ID: <engine-reply@example.test>',
+            "References: <sup-{$ticket->reply_token}-1@nexflifestyle.com>",
+            'Content-Type: text/plain; charset=UTF-8',
+            '',
+            'Read through the PHP IMAP engine.',
+        ]));
+        $mailbox = new FakeMailbox([], [
+            new FakeFolder('INBOX', [], [$message]),
+        ]);
+        $inbox = new class(app(MediaUploadService::class), $mailbox) extends SupportInboxService
+        {
+            public function __construct(MediaUploadService $uploads, private MailboxInterface $fakeMailbox)
+            {
+                parent::__construct($uploads);
+            }
+
+            protected function mailbox(array $config): MailboxInterface
+            {
+                return $this->fakeMailbox;
+            }
+        };
+
+        $this->assertSame(1, $inbox->fetchUnread());
+        $this->assertTrue($message->isSeen());
+        $this->assertDatabaseHas('support_messages', ['support_ticket_id' => $ticket->id, 'inbound_message_id' => '<engine-reply@example.test>', 'body' => 'Read through the PHP IMAP engine.']);
     }
 
     public function test_verified_guest_email_attachments_are_saved_to_r2_with_the_ticket_message(): void

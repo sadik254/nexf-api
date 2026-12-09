@@ -4,6 +4,9 @@ namespace App\Services;
 
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
+use DirectoryTree\ImapEngine\Mailbox;
+use DirectoryTree\ImapEngine\MailboxInterface;
+use DirectoryTree\ImapEngine\MessageInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -23,55 +26,75 @@ class SupportInboxService
 
     public function fetchUnread(): int
     {
-        if (! function_exists('imap_open')) {
-            Log::warning('Support inbox polling skipped because PHP IMAP is unavailable.');
-
-            return 0;
-        }
-
         $config = config('support.inbox');
         if (blank($config['host'] ?? null) || blank($config['username'] ?? null) || blank($config['password'] ?? null)) {
             return 0;
         }
 
-        $flags = '/imap/'.($config['encryption'] === 'ssl' ? 'ssl' : 'tls');
-        $mailbox = '{'.$config['host'].':'.$config['port'].$flags.'}'.$config['mailbox'];
-        $inbox = @imap_open($mailbox, $config['username'], $config['password']);
-        if (! $inbox) {
-            Log::warning('Support inbox connection failed.', ['error' => imap_last_error()]);
-
-            return 0;
-        }
-
         $processed = 0;
+        $mailbox = $this->mailbox($config);
         try {
-            foreach (imap_search($inbox, 'UNSEEN') ?: [] as $messageNumber) {
+            $folder = $mailbox->folders()->find((string) ($config['mailbox'] ?? 'INBOX'));
+            if (! $folder) {
+                Log::warning('Support inbox folder could not be found.', ['mailbox' => $config['mailbox'] ?? 'INBOX']);
+
+                return 0;
+            }
+
+            foreach ($folder->messages()->unseen()->leaveUnread()->withBody()->withHeaders()->get() as $message) {
                 try {
-                    $header = imap_headerinfo($inbox, $messageNumber);
-                    $from = $this->fromAddress($header);
-                    $subject = $this->decodeHeader((string) ($header->subject ?? ''));
-                    $overview = imap_fetch_overview($inbox, (string) $messageNumber, 0)[0] ?? null;
-                    $messageId = trim((string) ($overview->message_id ?? ''));
-                    $message = $this->message($inbox, $messageNumber);
-                    $headers = imap_fetchheader($inbox, $messageNumber) ?: '';
-                    if ($this->ingest($from, $subject, $message['body'], $messageId ?: null, $message['attachments'], $headers)) {
+                    $body = $message->text();
+                    if (blank($body)) {
+                        $body = $this->htmlToText((string) ($message->html() ?? ''));
+                    }
+                    if ($this->ingest(
+                        $message->from()?->email() ?? '',
+                        (string) ($message->subject() ?? ''),
+                        (string) $body,
+                        ($messageId = trim((string) ($message->messageId() ?? '')))
+                            ? '<'.trim($messageId, '<>').'>'
+                            : null,
+                        $this->attachments($message),
+                        (string) $message,
+                    )) {
                         $processed++;
                     }
                 } catch (\Throwable $exception) {
                     Log::warning('Support inbox message could not be processed.', [
-                        'message_number' => $messageNumber,
+                        'message_uid' => $message->uid(),
                         'error' => $exception->getMessage(),
                     ]);
                 } finally {
                     // Never leave spoofed or malformed mail unread forever.
-                    imap_setflag_full($inbox, (string) $messageNumber, '\\Seen');
+                    try {
+                        $message->markSeen();
+                    } catch (\Throwable $exception) {
+                        Log::warning('Support inbox message could not be marked as read.', [
+                            'message_uid' => $message->uid(),
+                            'error' => $exception->getMessage(),
+                        ]);
+                    }
                 }
             }
+        } catch (\Throwable $exception) {
+            Log::warning('Support inbox connection failed.', ['error' => $exception->getMessage()]);
         } finally {
-            imap_close($inbox);
+            $mailbox->disconnect();
         }
 
         return $processed;
+    }
+
+    /** @param array<string, mixed> $config */
+    protected function mailbox(array $config): MailboxInterface
+    {
+        return Mailbox::make([
+            'host' => $config['host'],
+            'port' => (int) ($config['port'] ?? 993),
+            'encryption' => $config['encryption'] ?? 'ssl',
+            'username' => $config['username'],
+            'password' => $config['password'],
+        ]);
     }
 
     /**
@@ -153,7 +176,9 @@ class SupportInboxService
 
             // Yandex can append its separator to the guest's final sentence.
             if (preg_match('/^(.*?)-{8,}\\s*$/u', $trimmed, $matches)) {
-                if (trim($matches[1]) !== '') $kept[] = rtrim($matches[1]);
+                if (trim($matches[1]) !== '') {
+                    $kept[] = rtrim($matches[1]);
+                }
                 break;
             }
             if ($index > 0 && ($this->isQuoteAttribution($lines, $index)
@@ -163,7 +188,9 @@ class SupportInboxService
                 || $trimmed === '--')) {
                 break;
             }
-            if (str_starts_with(ltrim($line), '>')) continue;
+            if (str_starts_with(ltrim($line), '>')) {
+                continue;
+            }
             $kept[] = rtrim($line);
         }
 
@@ -182,7 +209,9 @@ class SupportInboxService
         $parts = [];
         for ($offset = 0; $offset < 3 && isset($lines[$index + $offset]); $offset++) {
             $part = trim((string) $lines[$index + $offset]);
-            if ($part === '') break;
+            if ($part === '') {
+                break;
+            }
             $parts[] = $part;
             $attribution = implode(' ', $parts);
             if (str_contains(strtolower($attribution), 'nexf') && $this->hasQuoteAttributionSuffix($attribution)) {
@@ -190,7 +219,9 @@ class SupportInboxService
             }
         }
         $attribution = implode(' ', $parts);
-        if (! str_contains(strtolower($attribution), 'nexf')) return false;
+        if (! str_contains(strtolower($attribution), 'nexf')) {
+            return false;
+        }
 
         return preg_match('/(?:wrote|schrieb|a\\s+écrit|escribió|пишет|লিখেছেন)\\s*:\\s*$/iu', $attribution) === 1
             || preg_match('/>\\s*:\\s*$/u', $attribution) === 1;
@@ -216,7 +247,9 @@ class SupportInboxService
     private function isForwardedHeaderBlock(array $lines, int $index): bool
     {
         $line = trim((string) $lines[$index]);
-        if (preg_match('/^(?:from|de|von|от)\\s*:\\s*.*@/iu', $line) !== 1) return false;
+        if (preg_match('/^(?:from|de|von|от)\\s*:\\s*.*@/iu', $line) !== 1) {
+            return false;
+        }
 
         for ($offset = 1; $offset <= 3 && isset($lines[$index + $offset]); $offset++) {
             if (preg_match('/^(?:sent|date|to|subject|envoyé|gesendet|betreff|отправлено|кому|тема)\\s*:/iu', trim((string) $lines[$index + $offset])) === 1) {
@@ -234,56 +267,31 @@ class SupportInboxService
         return preg_match('/^(?:sent\\s+from\\s+(?:my\\s+)?(?:iphone|ipad|android|galaxy|yahoo|aol|outlook)|get\\s+outlook\\s+for|sent\\s+with\\s+proton\\s+mail|envoyé\\s+depuis|gesendet\\s+(?:von|mit)|enviado\\s+desde|отправлено\\s+из|отправлено\\s+с)/iu', $line) === 1;
     }
 
-    private function fromAddress(object $header): string
+    /** @return array<int, array{name: string, mime: string, contents: string}> */
+    private function attachments(MessageInterface $message): array
     {
-        $from = $header->from[0] ?? null;
-        if (! $from || empty($from->mailbox) || empty($from->host)) {
-            return '';
-        }
+        return collect($message->attachments())
+            ->take(6)
+            ->map(function ($attachment): ?array {
+                $contents = $attachment->contents();
+                if ($contents === '' || strlen($contents) > 20 * 1024 * 1024) {
+                    return null;
+                }
 
-        return strtolower($from->mailbox.'@'.$from->host);
-    }
+                $actualMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($contents) ?: '';
+                if (! in_array($actualMime, self::ATTACHMENT_MIMES, true)) {
+                    return null;
+                }
 
-    private function decodeHeader(string $value): string
-    {
-        return function_exists('imap_utf8') ? imap_utf8($value) : $value;
-    }
-
-    private function message($inbox, int $messageNumber): array
-    {
-        $structure = imap_fetchstructure($inbox, $messageNumber);
-        $part = $structure ? $this->findTextPart($structure) : null;
-        $raw = $part && $part['number'] !== '' ? imap_fetchbody($inbox, $messageNumber, $part['number']) : imap_body($inbox, $messageNumber);
-        $encoding = $part['encoding'] ?? ($structure->encoding ?? 0);
-        $text = match ($encoding) {
-            3 => base64_decode($raw, true) ?: '',
-            4 => quoted_printable_decode($raw),
-            default => $raw,
-        };
-
-        $attachments = [];
-        foreach ($structure ? $this->findAttachmentParts($structure) : [] as $attachment) {
-            if (count($attachments) >= 6) {
-                break;
-            }
-            $contents = $this->decodePart(
-                imap_fetchbody($inbox, $messageNumber, $attachment['number']),
-                $attachment['encoding'],
-            );
-            if ($contents === '' || strlen($contents) > 20 * 1024 * 1024) {
-                continue;
-            }
-            $actualMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($contents) ?: '';
-            if (! in_array($actualMime, self::ATTACHMENT_MIMES, true)) {
-                continue;
-            }
-            $attachments[] = ['name' => $attachment['name'], 'mime' => $actualMime, 'contents' => $contents];
-        }
-
-        return [
-            'body' => ($part['html'] ?? false) ? $this->htmlToText($text) : trim($text),
-            'attachments' => $attachments,
-        ];
+                return [
+                    'name' => $attachment->filename() ?: 'attachment',
+                    'mime' => $actualMime,
+                    'contents' => $contents,
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
     }
 
     private function htmlToText(string $html): string
@@ -294,76 +302,6 @@ class SupportInboxService
         $html = preg_replace('/<(?:br\\s*\\/?|\\/(?:p|div|li|tr)|hr\\s*\\/?)\\s*>/i', "\n", $html) ?? $html;
 
         return trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5));
-    }
-
-    private function findTextPart(object $part, string $prefix = ''): ?array
-    {
-        if ($this->isAttachment($part)) {
-            return null;
-        }
-        if (($part->type ?? null) === 0) {
-            return ['number' => $prefix, 'encoding' => $part->encoding ?? 0, 'html' => strtoupper($part->subtype ?? 'PLAIN') === 'HTML'];
-        }
-        foreach ($part->parts ?? [] as $index => $child) {
-            $number = $prefix === '' ? (string) ($index + 1) : $prefix.'.'.($index + 1);
-            $found = $this->findTextPart($child, $number);
-            if ($found && ! $found['html']) {
-                return $found;
-            }
-        }
-        foreach ($part->parts ?? [] as $index => $child) {
-            $number = $prefix === '' ? (string) ($index + 1) : $prefix.'.'.($index + 1);
-            if ($found = $this->findTextPart($child, $number)) {
-                return $found;
-            }
-        }
-
-        return null;
-    }
-
-    private function findAttachmentParts(object $part, string $prefix = ''): array
-    {
-        if ($this->isAttachment($part) && $prefix !== '') {
-            return [[
-                'number' => $prefix,
-                'name' => $this->partName($part) ?? 'attachment',
-                'encoding' => $part->encoding ?? 0,
-            ]];
-        }
-
-        $parts = [];
-        foreach ($part->parts ?? [] as $index => $child) {
-            $number = $prefix === '' ? (string) ($index + 1) : $prefix.'.'.($index + 1);
-            $parts = [...$parts, ...$this->findAttachmentParts($child, $number)];
-        }
-
-        return $parts;
-    }
-
-    private function isAttachment(object $part): bool
-    {
-        return strtolower((string) ($part->disposition ?? '')) === 'attachment'
-            || $this->partName($part) !== null;
-    }
-
-    private function partName(object $part): ?string
-    {
-        foreach (array_merge($part->dparameters ?? [], $part->parameters ?? []) as $parameter) {
-            if (in_array(strtolower((string) ($parameter->attribute ?? '')), ['filename', 'name'], true) && isset($parameter->value)) {
-                return $this->decodeHeader((string) $parameter->value);
-            }
-        }
-
-        return null;
-    }
-
-    private function decodePart(string $raw, int $encoding): string
-    {
-        return match ($encoding) {
-            3 => base64_decode($raw, true) ?: '',
-            4 => quoted_printable_decode($raw),
-            default => $raw,
-        };
     }
 
     private function storeAttachments(array $attachments): array
