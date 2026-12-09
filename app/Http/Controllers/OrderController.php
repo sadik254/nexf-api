@@ -850,6 +850,7 @@ class OrderController extends Controller
                 return $discount['amount'] > 0 ? $discount : null;
             }, $appliedDiscounts)));
             $coupon = $appliedDiscounts[0]['coupon'] ?? null;
+            $itemDiscount = collect($appliedDiscounts)->first(fn (array $discount) => empty($discount['shipping']));
             $couponDiscount = round(array_sum(array_map(fn (array $discount) => ! empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)) + $keptRedemptions->sum(fn (CouponRedemption $r) => (float) $r->discount_amount), 2);
             $locked->storeGroups()->createMany(collect($shipping['groups'])->map(function (array $group) {
                 unset($group['shipping_options'], $group['_item_indexes']);
@@ -866,7 +867,7 @@ class OrderController extends Controller
             $shippingTotal = round((float) $groups->sum(fn (OrderStoreGroup $g) => (float) $g->shipping_charge), 2);
             $storeDiscount = round((float) $storeParcels->sum(fn (OrderStoreGroup $g) => (float) $g->manual_discount), 2);
             $nexfSubtotal = round((float) $groups->where('ships_by', 'nexf')->flatMap->items->sum(fn (OrderItem $item) => (float) $item->line_subtotal), 2);
-            $manualDiscount = $coupon ? 0.0 : $this->manualDiscountAmount($nexfSubtotal, $data['manual_discount_kind'] ?? null, (float) ($data['manual_discount_value'] ?? 0));
+            $manualDiscount = $itemDiscount ? 0.0 : $this->manualDiscountAmount($nexfSubtotal, $data['manual_discount_kind'] ?? null, (float) ($data['manual_discount_value'] ?? 0));
             $discount = round($couponDiscount + $manualDiscount + $storeDiscount, 2);
             $keptCoupon = $coupon ? null : $keptRedemptions->first();
             $locked->fill([
@@ -1853,8 +1854,9 @@ class OrderController extends Controller
                 return $discount['amount'] > 0 ? $discount : null;
             }, $appliedDiscounts)));
             $coupon = $appliedDiscounts[0]['coupon'] ?? null;
+            $itemDiscount = collect($appliedDiscounts)->first(fn (array $discount) => empty($discount['shipping']));
             $couponDiscount = round(array_sum(array_map(fn (array $discount) => ! empty($discount['shipping']) ? 0.0 : $discount['amount'], $appliedDiscounts)), 2);
-            $manualDiscount = $exchangeReturn ? $subtotal : ($coupon ? 0.0 : $this->manualDiscountAmount($subtotal, $data['manual_discount_kind'] ?? null, (float) ($data['manual_discount_value'] ?? 0)));
+            $manualDiscount = $exchangeReturn ? $subtotal : ($itemDiscount ? 0.0 : $this->manualDiscountAmount($subtotal, $data['manual_discount_kind'] ?? null, (float) ($data['manual_discount_value'] ?? 0)));
             if ($exchangeReturn) {
                 $shipping['total'] = 0;
                 $shipping['groups'] = array_map(function (array $group) {

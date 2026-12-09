@@ -11,7 +11,7 @@ class Order extends Model
 {
     use SoftDeletes;
     public const MANUAL_PAYMENT_CODES = ['bangla_qr', 'bkash', 'nagad', 'rocket', 'upay', 'bank'];
-    protected $with = ['couponRedemptions'];
+    protected $with = ['couponRedemptions.coupon'];
     protected $appends = ['applied_discounts', 'payable'];
     protected $hidden = ['couponRedemptions'];
     protected $fillable = [
@@ -181,6 +181,9 @@ class Order extends Model
             'code' => $redemption->coupon_code,
             'kind' => $redemption->is_automatic ? 'automatic' : 'coupon',
             'amount' => (float) $redemption->discount_amount,
+            'shipping' => $redemption->coupon
+                ? ($redemption->coupon->discount_kind === 'shipping' || $redemption->coupon->applies_to === 'shipping')
+                : null,
         ])->values()->all());
     }
 

@@ -138,6 +138,44 @@ class CheckoutOrderRegressionTest extends TestCase
         $this->assertDatabaseCount('coupon_redemptions', 2);
     }
 
+    public function test_console_order_keeps_its_special_discount_when_free_delivery_applies(): void
+    {
+        [, $product, $payment, $inside] = $this->fixtures();
+        Coupon::create([
+            'code' => 'AUTO-FREE-DELIVERY',
+            'name' => 'Automatic free delivery',
+            'is_automatic' => true,
+            'is_active' => true,
+            'discount_kind' => 'shipping',
+            'discount_type' => 'fixed',
+            'discount_value' => 0,
+        ]);
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'free-delivery-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:orders'])->plainTextToken;
+        $payload = $this->payload($product, $payment, $inside) + [
+            'shipping_name' => 'Buyer',
+            'shipping_phone' => '01712345678',
+            'shipping_address' => 'Dhaka',
+            'manual_discount_kind' => 'flat',
+            'manual_discount_value' => 25,
+        ];
+
+        $order = $this->withToken($token)->postJson('/api/admin/orders', $payload)
+            ->assertCreated()
+            ->assertJsonPath('order.shipping_charge', '0.00')
+            ->assertJsonPath('order.discount_total', '25.00')
+            ->assertJsonPath('order.total', '75.00')
+            ->assertJsonPath('order.applied_discounts.0.shipping', true)
+            ->json('order');
+
+        $this->withToken($token)->postJson("/api/admin/orders/{$order['id']}", $payload)
+            ->assertOk()
+            ->assertJsonPath('order.shipping_charge', '0.00')
+            ->assertJsonPath('order.discount_total', '25.00')
+            ->assertJsonPath('order.total', '75.00')
+            ->assertJsonPath('order.applied_discounts.0.shipping', true);
+    }
+
     public function test_guest_coupon_limit_uses_the_normalized_shipping_phone(): void
     {
         [, $product, $payment, $inside] = $this->fixtures();
