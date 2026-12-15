@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class OrderMarketingAttribution extends Model
 {
@@ -22,5 +23,10 @@ class OrderMarketingAttribution extends Model
     public function marketingGroup(): BelongsTo
     {
         return $this->belongsTo(MarketingGroup::class);
+    }
+
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(OrderMarketingDelivery::class);
     }
 }

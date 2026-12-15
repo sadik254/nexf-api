@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\MarketingGroup;
 use App\Models\Order;
 use App\Models\OrderMarketingAttribution;
+use App\Models\OrderMarketingDelivery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -17,7 +18,9 @@ class MarketingAttributionService
         if (! ($marketing['consent'] ?? false)) {
             return collect();
         }
-        $groups = MarketingGroup::query()->with('sellers:id')->where('is_active', true)->get();
+        $groups = MarketingGroup::query()->with('sellers:id')->where('is_active', true)
+            ->where(fn ($query) => $query->whereNotNull('pixel_id')->orWhereNotNull('tiktok_pixel_id')->orWhereNotNull('google_ads_id'))
+            ->get();
         if ($groups->isEmpty()) {
             return collect();
         }
@@ -64,7 +67,11 @@ class MarketingAttributionService
             $value = round(max(0, $subtotal + $delivery - $discount), 2);
             $contents = $items->map(fn ($item) => ['id' => (string) $item->product_id, 'quantity' => (int) $item->quantity, 'item_price' => (float) $item->unit_selling_price])->values()->all();
             $eventId = $eventIds[(string) $groupId] ?? "purchase:{$order->order_number}:{$groupId}";
-            $attribution = OrderMarketingAttribution::updateOrCreate(['order_id' => $order->id, 'marketing_group_id' => $groupId], ['marketing_group_name' => $group->name, 'pixel_id' => $group->pixel_id, 'event_id' => $eventId, 'value' => $value, 'currency' => 'BDT', 'contents' => $contents, 'browser_context' => $context, 'status' => $group->capi_access_token ? 'pending' : 'browser_only', 'next_attempt_at' => $group->capi_access_token ? now() : null]);
+            $attribution = OrderMarketingAttribution::updateOrCreate(
+                ['order_id' => $order->id, 'marketing_group_id' => $groupId],
+                ['marketing_group_name' => $group->name, 'pixel_id' => $group->pixel_id, 'event_id' => $eventId, 'value' => $value, 'currency' => 'BDT', 'contents' => $contents, 'browser_context' => $context],
+            );
+            $this->createDeliveries($attribution, $group);
 
             return $this->publicShape($attribution);
         })->values();
@@ -82,6 +89,40 @@ class MarketingAttributionService
 
     private function browserContext(Request $request, array $marketing): array
     {
-        return array_filter(['fbp' => isset($marketing['fbp']) ? trim((string) $marketing['fbp']) : null, 'fbc' => isset($marketing['fbc']) ? trim((string) $marketing['fbc']) : null, 'event_source_url' => isset($marketing['event_source_url']) ? trim((string) $marketing['event_source_url']) : null, 'client_ip_address' => $request->ip(), 'client_user_agent' => Str::limit((string) $request->userAgent(), 1000, '')]);
+        return array_filter([
+            'fbp' => isset($marketing['fbp']) ? trim((string) $marketing['fbp']) : null,
+            'fbc' => isset($marketing['fbc']) ? trim((string) $marketing['fbc']) : null,
+            'ttp' => isset($marketing['ttp']) ? trim((string) $marketing['ttp']) : null,
+            'ttclid' => isset($marketing['ttclid']) ? trim((string) $marketing['ttclid']) : null,
+            'event_source_url' => isset($marketing['event_source_url']) ? trim((string) $marketing['event_source_url']) : null,
+            'client_ip_address' => $request->ip(),
+            'client_user_agent' => Str::limit((string) $request->userAgent(), 1000, ''),
+        ]);
+    }
+
+    private function createDeliveries(OrderMarketingAttribution $attribution, MarketingGroup $group): void
+    {
+        $platforms = [];
+        if (filled($group->pixel_id) && filled($group->capi_access_token)) {
+            $platforms[] = 'meta';
+        }
+        if (filled($group->tiktok_pixel_id) && filled($group->tiktok_access_token)) {
+            $platforms[] = 'tiktok';
+        }
+
+        foreach ($platforms as $platform) {
+            OrderMarketingDelivery::firstOrCreate([
+                'order_marketing_attribution_id' => $attribution->id,
+                'platform' => $platform,
+            ], [
+                'status' => 'pending',
+                'next_attempt_at' => now(),
+            ]);
+        }
+
+        $attribution->update([
+            'status' => $platforms === [] ? 'browser_only' : 'pending',
+            'next_attempt_at' => $platforms === [] ? null : now(),
+        ]);
     }
 }

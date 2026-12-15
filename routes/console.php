@@ -1,9 +1,10 @@
 <?php
 
 use App\Http\Controllers\MediaAssetController;
+use App\Models\AuditLog;
 use App\Services\MetaConversionsApiService;
 use App\Services\SupportInboxService;
-use App\Models\AuditLog;
+use App\Services\TikTokEventsApiService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -26,6 +27,13 @@ Artisan::command('marketing:send-meta-events', function (MetaConversionsApiServi
 })->purpose('Send pending Meta Conversions API purchase events');
 
 Schedule::command('marketing:send-meta-events')->everyMinute()->withoutOverlapping();
+
+Artisan::command('marketing:send-tiktok-events', function (TikTokEventsApiService $tiktok): void {
+    $count = $tiktok->sendDue();
+    $this->info("Processed {$count} TikTok conversion event(s).");
+})->purpose('Send pending TikTok Events API purchase events');
+
+Schedule::command('marketing:send-tiktok-events')->everyMinute()->withoutOverlapping();
 
 Artisan::command('media:purge-trash', function (MediaAssetController $media): void {
     $count = $media->purgeExpired();

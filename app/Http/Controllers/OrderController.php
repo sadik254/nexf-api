@@ -18,13 +18,15 @@ use App\Models\ReturnRequest;
 use App\Models\Seller;
 use App\Models\ShippingMethod;
 use App\Models\Store;
-use App\Services\CheckoutService;
 use App\Services\AuditLogService;
+use App\Services\CheckoutService;
+use App\Services\CostVisibilityService;
 use App\Services\CouponUsageLimitService;
 use App\Services\InventoryService;
 use App\Services\MarketingAttributionService;
 use App\Services\OrderNotificationService;
 use App\Services\ProductBundleService;
+use App\Services\SharedDeliveryAccessService;
 use App\Services\SteadfastService;
 use App\Services\StoreShippingService;
 use App\Services\SubOrderService;
@@ -70,7 +72,9 @@ class OrderController extends Controller
 
     private function guardModeratorOrderFields(Request $request, Admin $actor): void
     {
-        if (! $actor->isModerator() || $actor->hasPermission('orders.manage')) return;
+        if (! $actor->isModerator() || $actor->hasPermission('orders.manage')) {
+            return;
+        }
 
         if ($request->hasAny(['status', 'packed', 'paid_amount', 'payment_sender', 'payment_reference', 'exchange_for'])) {
             abort(403, 'Moderators cannot change order status or confirm payments.');
@@ -219,8 +223,12 @@ class OrderController extends Controller
         $query = Order::query()
             ->with(['customer', 'items', 'storeGroups', 'createdBy:id,name,role'])
             ->latest();
-        if ($request->user()->isHouseStaff()) $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf'));
-        if ($request->user()->isModerator()) $query->where('created_by_admin_id', $request->user()->id);
+        if ($request->user()->isHouseStaff()) {
+            $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf'));
+        }
+        if ($request->user()->isModerator()) {
+            $query->where('created_by_admin_id', $request->user()->id);
+        }
 
         return response()->json($this->paginateOrderList($query, $request));
     }
@@ -278,7 +286,8 @@ class OrderController extends Controller
         /** @var Seller $seller */
         $seller = $request->user();
 
-        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        $sellerIds = app(SharedDeliveryAccessService::class)->productSellerIds($seller);
+
         return response()->json($this->paginateOrderList(
             Order::query()
                 ->visibleToSeller()
@@ -300,7 +309,7 @@ class OrderController extends Controller
         /** @var Seller $seller */
         $seller = $request->user();
         abort_unless(! $order->isHeldFromSeller() && ($order->items()->where('seller_id', $seller->id)->exists() || $order->storeGroups()->where('seller_id', $seller->id)->exists()), 404);
-        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        $sellerIds = app(SharedDeliveryAccessService::class)->productSellerIds($seller);
 
         $scopedOrder = $this->redactOrderCosts($this->withLineStores($order->load([
             'customer:id,name,email,phone',
@@ -321,7 +330,7 @@ class OrderController extends Controller
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
         $data = $request->validate(['customer_id' => ['nullable', 'integer', 'exists:customers,id'], 'guest' => ['sometimes', 'boolean']] + $this->checkoutRules());
-        $sellerIds = app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller);
+        $sellerIds = app(SharedDeliveryAccessService::class)->productSellerIds($seller);
         $products = Product::query()->whereIn('id', collect($data['items'] ?? [])->pluck('product_id'))->get(['id', 'seller_id'])->keyBy('id');
         foreach ($data['items'] ?? [] as $index => $item) {
             if (! isset($products[(int) $item['product_id']]) || ! in_array((int) $products[(int) $item['product_id']]->seller_id, $sellerIds, true)) {
@@ -336,7 +345,9 @@ class OrderController extends Controller
         $response = $this->store($request);
         if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300) {
             $order = Order::query()->find(data_get($response->getData(true), 'order.id'));
-            if ($order) $this->auditCreatedOrder($request, $order);
+            if ($order) {
+                $this->auditCreatedOrder($request, $order);
+            }
         }
 
         return $response;
@@ -353,6 +364,7 @@ class OrderController extends Controller
 
         if ($request->has('items')) {
             abort_unless($liveGroups->count() === 1, 403);
+
             return $this->updateSellerGroup($request, $order, $liveGroups->first());
         }
 
@@ -422,9 +434,10 @@ class OrderController extends Controller
 
     private function redactOrderCosts(Order $order, Request $request): Order
     {
-        if (app(\App\Services\CostVisibilityService::class)->mustHide($request)) {
-            app(\App\Services\CostVisibilityService::class)->hideOrderCosts($order);
+        if (app(CostVisibilityService::class)->mustHide($request)) {
+            app(CostVisibilityService::class)->hideOrderCosts($order);
         }
+
         return $order;
     }
 
@@ -744,7 +757,9 @@ class OrderController extends Controller
 
     private function replacePendingAdminOrder(Request $request, Order $order): JsonResponse
     {
-        if ($request->user() instanceof Admin) $this->guardModeratorOrderFields($request, $request->user());
+        if ($request->user() instanceof Admin) {
+            $this->guardModeratorOrderFields($request, $request->user());
+        }
         $data = $request->validate([
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'guest' => ['sometimes', 'boolean'],
@@ -946,7 +961,9 @@ class OrderController extends Controller
             return response()->json(['message' => 'Order item does not belong to this order.'], 422);
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
-        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') abort(404);
+        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') {
+            abort(404);
+        }
 
         return $this->fulfillItem($request, $order, $item);
     }
@@ -970,7 +987,9 @@ class OrderController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
-        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') abort(404);
+        if ($request->user()->isHouseStaff() && $item->storeGroup?->ships_by !== 'nexf') {
+            abort(404);
+        }
         $result = DB::transaction(function () use ($order, $item, $request) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
             $lockedItem = OrderItem::query()->lockForUpdate()->findOrFail($item->id);
@@ -1021,7 +1040,9 @@ class OrderController extends Controller
         $groups = OrderStoreGroup::query()->with(['order.customer'])->whereIn('id', $groupIds)->get()
             ->each(fn (OrderStoreGroup $group) => $group->setRelation('items', $group->items()->where('fulfillment_status', '!=', 'cancelled')->get()));
 
-        foreach ($groups as $group) $this->authorizeHouseStaffOrder($admin, $group->order);
+        foreach ($groups as $group) {
+            $this->authorizeHouseStaffOrder($admin, $group->order);
+        }
 
         if ($groups->contains(fn (OrderStoreGroup $group) => $group->ships_by !== 'nexf')) {
             return response()->json(['message' => 'A store ships its own parcels; only NEXF parcels can be booked here.'], 422);
@@ -1181,7 +1202,7 @@ class OrderController extends Controller
 
         $actor = $request->attributes->get('seller_staff') ?? $seller;
         $closed = false;
-        $order = DB::transaction(function () use ($order, $group, $seller, $actor, &$closed) {
+        $order = DB::transaction(function () use ($order, $group, $actor, &$closed) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
             if ($lockedOrder->status === 'cancelled') {
                 throw ValidationException::withMessages(['order' => ['Order has already been cancelled.']]);
@@ -1212,7 +1233,7 @@ class OrderController extends Controller
             'message' => 'Parcel cancelled.',
             'order' => $this->sellerView($order->load([
                 'customer:id,name,email,phone',
-                'items' => fn ($query) => $query->whereIn('seller_id', app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller)),
+                'items' => fn ($query) => $query->whereIn('seller_id', app(SharedDeliveryAccessService::class)->productSellerIds($seller)),
                 'storeGroups' => $this->sellerGroups($seller->id),
                 'shippingMethod',
             ])->toArray(), $seller->id),
@@ -1295,7 +1316,7 @@ class OrderController extends Controller
             'message' => 'Parcel updated.',
             'order' => $this->sellerView($updated->fresh()->load([
                 'customer:id,name,email,phone',
-                'items' => fn ($query) => $query->whereIn('seller_id', app(\App\Services\SharedDeliveryAccessService::class)->productSellerIds($seller)),
+                'items' => fn ($query) => $query->whereIn('seller_id', app(SharedDeliveryAccessService::class)->productSellerIds($seller)),
                 'storeGroups' => $this->sellerGroups($seller->id),
                 'shippingMethod',
             ])->toArray(), $seller->id),
@@ -1323,7 +1344,9 @@ class OrderController extends Controller
             return response()->json(['message' => 'This parcel does not belong to this order.'], 422);
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
-        if ($request->user()->isHouseStaff() && $group->ships_by !== 'nexf') abort(404);
+        if ($request->user()->isHouseStaff() && $group->ships_by !== 'nexf') {
+            abort(404);
+        }
 
         return $this->fulfill($request, $order, $group);
     }
@@ -2057,6 +2080,8 @@ class OrderController extends Controller
             'marketing.event_ids.*' => ['string', 'max:100', 'regex:/^[A-Za-z0-9:_-]+$/'],
             'marketing.fbp' => ['nullable', 'string', 'max:255'],
             'marketing.fbc' => ['nullable', 'string', 'max:255'],
+            'marketing.ttp' => ['nullable', 'string', 'max:255'],
+            'marketing.ttclid' => ['nullable', 'string', 'max:255'],
             'marketing.event_source_url' => ['nullable', 'url', 'max:2000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],

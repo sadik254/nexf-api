@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\OrderMarketingAttribution;
+use App\Models\OrderMarketingDelivery;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -10,7 +11,10 @@ class MetaConversionsApiService
 {
     public function sendDue(): int
     {
-        $rows = OrderMarketingAttribution::query()->with(['marketingGroup', 'order'])->where('status', 'pending')->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()))->orderBy('id')->limit(100)->get();
+        $rows = OrderMarketingDelivery::query()->with(['attribution.marketingGroup', 'attribution.order'])
+            ->where('platform', 'meta')->where('status', 'pending')
+            ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()))
+            ->orderBy('id')->limit(100)->get();
         foreach ($rows as $row) {
             $this->send($row);
         }
@@ -18,12 +22,16 @@ class MetaConversionsApiService
         return $rows->count();
     }
 
-    private function send(OrderMarketingAttribution $row): void
+    private function send(OrderMarketingDelivery $delivery): void
     {
+        $row = $delivery->attribution;
+        if (! $row) {
+            return;
+        }
         $group = $row->marketingGroup;
         $order = $row->order;
-        if (! $group?->is_active || ! $group->capi_access_token || ! $order) {
-            $row->update(['status' => 'skipped', 'last_error' => 'Marketing group or token is unavailable.']);
+        if (! $group?->is_active || ! $group->capi_access_token || ! $row->pixel_id || ! $order) {
+            $this->skip($delivery, 'Marketing group, Meta Pixel, or token is unavailable.');
 
             return;
         }
@@ -35,13 +43,38 @@ class MetaConversionsApiService
             if (! $response->successful()) {
                 throw new \RuntimeException($response->body());
             }
-            $row->update(['status' => 'sent', 'sent_at' => now(), 'attempts' => $row->attempts + 1, 'last_error' => null]);
+            $delivery->update(['status' => 'sent', 'sent_at' => now(), 'attempts' => $delivery->attempts + 1, 'last_error' => null, 'next_attempt_at' => null]);
+            $this->refreshAttribution($row);
         } catch (\Throwable $e) {
-            $attempts = $row->attempts + 1;
+            $attempts = $delivery->attempts + 1;
             $delay = min(360, 2 ** min($attempts, 8));
-            $row->update(['attempts' => $attempts, 'next_attempt_at' => now()->addMinutes($delay), 'last_error' => mb_strimwidth($e->getMessage(), 0, 2000)]);
+            $delivery->update(['attempts' => $attempts, 'next_attempt_at' => now()->addMinutes($delay), 'last_error' => mb_strimwidth($e->getMessage(), 0, 2000)]);
+            $this->refreshAttribution($row);
             Log::warning('Meta CAPI delivery failed.', ['attribution_id' => $row->id, 'attempts' => $attempts]);
         }
+    }
+
+    private function skip(OrderMarketingDelivery $delivery, string $error): void
+    {
+        $delivery->update(['status' => 'skipped', 'next_attempt_at' => null, 'last_error' => $error]);
+        $this->refreshAttribution($delivery->attribution);
+    }
+
+    private function refreshAttribution(?OrderMarketingAttribution $attribution): void
+    {
+        if (! $attribution) {
+            return;
+        }
+        $deliveries = $attribution->deliveries()->get();
+        $pending = $deliveries->where('status', 'pending');
+        $sent = $deliveries->where('status', 'sent');
+        $attribution->update([
+            'status' => $pending->isNotEmpty() ? 'pending' : ($sent->isNotEmpty() ? 'sent' : 'skipped'),
+            'attempts' => (int) $deliveries->sum('attempts'),
+            'next_attempt_at' => $pending->min('next_attempt_at'),
+            'sent_at' => $sent->max('sent_at'),
+            'last_error' => $pending->sortByDesc('updated_at')->first()?->last_error,
+        ]);
     }
 
     private function hash(?string $value): ?string
