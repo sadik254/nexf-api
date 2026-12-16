@@ -2,15 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Mail\OrderNotificationMail;
 use App\Models\Admin;
 use App\Models\ConsoleNotification;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderStoreGroup;
 use App\Models\Seller;
+use App\Services\ConsoleNotificationPreferenceService;
 use App\Services\ConsoleNotificationService;
 use App\Services\OrderNotificationService;
-use App\Mail\OrderNotificationMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -61,6 +62,7 @@ class ConsoleNotificationTest extends TestCase
         $seller = Seller::create(['seller_name' => 'Store owner', 'email' => 'order-bell-store@example.test', 'store_name' => 'Bell Store', 'store_slug' => 'order-bell-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $order = Order::create(['order_number' => 'NEXF-00022', 'status' => 'pending', 'payment_status' => 'unpaid', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka']);
         OrderItem::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 50, 'line_subtotal' => 100, 'line_cost' => 50, 'line_profit' => 50]);
+        app(ConsoleNotificationPreferenceService::class)->save($admin, ['order_new' => ['bell' => true]]);
 
         app(ConsoleNotificationService::class)->orderPlaced($order);
 
@@ -77,6 +79,10 @@ class ConsoleNotificationTest extends TestCase
         $staff = Admin::create(['name' => 'NEXF staff', 'email' => 'hidden-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
         $order = Order::create(['order_number' => 'NEXF-VISIBILITY', 'created_by_admin_id' => $owner->id, 'status' => 'pending', 'payment_status' => 'unpaid', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_email' => 'buyer@example.test', 'shipping_phone' => '01712345678', 'shipping_address' => 'Dhaka']);
         OrderStoreGroup::create(['order_id' => $order->id, 'store_name' => 'Seller parcel', 'ships_by' => 'seller', 'subtotal' => 100, 'shipping_charge' => 0]);
+        $preferences = app(ConsoleNotificationPreferenceService::class);
+        foreach ([$admin, $owner, $otherModerator, $staff] as $login) {
+            $preferences->save($login, ['order_new' => ['bell' => true]]);
+        }
 
         app(OrderNotificationService::class)->placed($order);
         Mail::assertSent(OrderNotificationMail::class, fn (OrderNotificationMail $mail) => $mail->audience === 'admin' && $mail->hasTo($admin->email));

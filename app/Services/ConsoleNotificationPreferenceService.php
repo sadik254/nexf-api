@@ -53,7 +53,7 @@ class ConsoleNotificationPreferenceService
         foreach (array_keys(self::KINDS) as $kind) {
             if (! $this->canUse($actor, $kind)) continue;
             $row = $rows->get($kind);
-            $result[$kind] = ['email' => $row?->email ?? $this->defaultEmail($actor, $kind), 'bell' => $row?->bell ?? true];
+            $result[$kind] = ['email' => $row?->email ?? $this->defaultEmail($actor, $kind), 'bell' => $row?->bell ?? $this->defaultBell($actor, $kind)];
         }
         return $result;
     }
@@ -98,5 +98,10 @@ class ConsoleNotificationPreferenceService
     private function defaultEmail(object $actor, string $kind): bool
     {
         return $kind === 'order_new' && ($actor instanceof Admin || $actor instanceof Seller);
+    }
+
+    private function defaultBell(object $actor, string $kind): bool
+    {
+        return ! ($kind === 'order_new' && $actor instanceof Admin);
     }
 }
