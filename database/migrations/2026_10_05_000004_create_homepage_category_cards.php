@@ -24,12 +24,12 @@ return new class extends Migration {
         });
 
         $cards = [
-            ['men', 'For Men', '2.png', '2m.png', 'violet'],
-            ['women', 'For Women', '1.png', '1m.png', 'pink'],
-            ['kids', 'For Kids', '3.png', '3m.png', 'blue'],
-            ['t-shirts-polos', 'T-Shirts & Polos', '4.png', '4m.png', 'emerald'],
-            ['panjabi', 'Panjabi', '2.png', '2m.png', 'amber'],
-            ['salwar-kameez', 'Salwar Kameez', '1.png', '1m.png', 'pink'],
+            ['men', 'For Men', 'men.png', 'men-m.png', 'violet'],
+            ['women', 'For Women', 'women.png', 'women-m.png', 'pink'],
+            ['kids', 'For Kids', 'kids.png', 'kids-m.png', 'blue'],
+            ['t-shirts-polos', 'T-Shirts & Polos', 'boy.png', 'boy-m.png', 'emerald'],
+            ['panjabi', 'Panjabi', 'men.png', 'men-m.png', 'amber'],
+            ['salwar-kameez', 'Salwar Kameez', 'women.png', 'women-m.png', 'pink'],
         ];
         foreach ($cards as $order => [$slug, $name, $image, $mobileImage, $theme]) {
             DB::table('homepage_category_cards')->insert([

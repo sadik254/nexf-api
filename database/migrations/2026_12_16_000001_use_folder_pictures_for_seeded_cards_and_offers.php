@@ -8,18 +8,18 @@ return new class extends Migration
     public function up(): void
     {
         $categories = [
-            'women.png' => '1',
-            'men.png' => '2',
-            'kids.png' => '3',
-            'boy.png' => '4',
+            'women.png' => 'women-m.png',
+            'men.png' => 'men-m.png',
+            'kids.png' => 'kids-m.png',
+            'boy.png' => 'boy-m.png',
         ];
 
-        foreach ($categories as $legacy => $asset) {
+        foreach ($categories as $image => $mobileImage) {
             DB::table('homepage_category_cards')
-                ->where('image', '/assets/category/'.$legacy)
+                ->where('image', '/assets/category/'.$image)
+                ->whereNull('mobile_image')
                 ->update([
-                    'image' => '/assets/category/'.$asset.'.png',
-                    'mobile_image' => '/assets/category/'.$asset.'m.png',
+                    'mobile_image' => '/assets/category/'.$mobileImage,
                     'updated_at' => now(),
                 ]);
         }
