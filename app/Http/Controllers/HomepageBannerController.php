@@ -77,7 +77,7 @@ class HomepageBannerController extends Controller
             'href' => ['sometimes', 'string', 'max:2048'],
             'title' => ['sometimes', 'nullable', 'string', 'max:100'],
             'eyebrow' => ['sometimes', 'nullable', 'string', 'max:100'],
-            'text_alignment' => ['sometimes', 'nullable', 'in:left,center,right'],
+            'text_alignment' => ['sometimes', 'nullable', 'in:left,center,right,top,bottom'],
             'emphasis' => ['sometimes', 'nullable', 'string', 'max:100'],
             'subtitle' => ['sometimes', 'nullable', 'string', 'max:160'],
             'is_active' => ['sometimes', 'boolean'],

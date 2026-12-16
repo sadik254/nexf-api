@@ -26,4 +26,16 @@ class HomepageBannerVisibilityTest extends TestCase
         $this->withToken($token)->postJson("/api/admin/homepage/banners/{$hero->id}", ['is_active' => false])->assertOk();
         $this->withToken($token)->postJson("/api/admin/homepage/banners/{$hero->id}/delete")->assertOk();
     }
+
+    public function test_side_banner_accepts_top_and_bottom_text_positions(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'side-banners@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $banner = HomepageBanner::create(['placement' => 'side_top', 'image' => 'https://example.test/side.jpg', 'href' => '/', 'is_active' => true]);
+
+        $this->withToken($token)->postJson("/api/admin/homepage/banners/{$banner->id}", ['text_alignment' => 'bottom'])
+            ->assertOk()->assertJsonPath('banner.text_alignment', 'bottom');
+        $this->withToken($token)->postJson("/api/admin/homepage/banners/{$banner->id}", ['text_alignment' => 'top'])
+            ->assertOk()->assertJsonPath('banner.text_alignment', 'top');
+    }
 }
