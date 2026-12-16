@@ -36,6 +36,7 @@ return new class extends Migration {
             DB::table('homepage_offer_blocks')->insert([
                 'row_type' => $row, 'slot' => $slot, 'title' => $title, 'body' => $body,
                 'cta' => $cta, 'href' => $href, 'image' => '/assets/offer/'.$image,
+                'mobile_image' => '/assets/offer/'.str_replace('.png', 'm.png', $image),
                 'theme' => $theme, 'created_at' => now(), 'updated_at' => now(),
             ]);
         }

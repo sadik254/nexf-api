@@ -10,6 +10,12 @@ class HomepageOfferBlockTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_seeded_offer_blocks_include_mobile_assets(): void
+    {
+        $this->assertDatabaseHas('homepage_offer_blocks', ['image' => '/assets/offer/1.png', 'mobile_image' => '/assets/offer/1m.png']);
+        $this->assertDatabaseHas('homepage_offer_blocks', ['image' => '/assets/offer/7.png', 'mobile_image' => '/assets/offer/7m.png']);
+    }
+
     public function test_only_super_admin_can_update_live_offer_blocks(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'admin-offer@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

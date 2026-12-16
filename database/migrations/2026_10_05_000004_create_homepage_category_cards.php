@@ -24,20 +24,21 @@ return new class extends Migration {
         });
 
         $cards = [
-            ['men', 'For Men', 'men.png', 'violet'],
-            ['women', 'For Women', 'women.png', 'pink'],
-            ['kids', 'For Kids', 'kids.png', 'blue'],
-            ['t-shirts-polos', 'T-Shirts & Polos', 'boy.png', 'emerald'],
-            ['panjabi', 'Panjabi', 'men.png', 'amber'],
-            ['salwar-kameez', 'Salwar Kameez', 'women.png', 'pink'],
+            ['men', 'For Men', '2.png', '2m.png', 'violet'],
+            ['women', 'For Women', '1.png', '1m.png', 'pink'],
+            ['kids', 'For Kids', '3.png', '3m.png', 'blue'],
+            ['t-shirts-polos', 'T-Shirts & Polos', '4.png', '4m.png', 'emerald'],
+            ['panjabi', 'Panjabi', '2.png', '2m.png', 'amber'],
+            ['salwar-kameez', 'Salwar Kameez', '1.png', '1m.png', 'pink'],
         ];
-        foreach ($cards as $order => [$slug, $name, $image, $theme]) {
+        foreach ($cards as $order => [$slug, $name, $image, $mobileImage, $theme]) {
             DB::table('homepage_category_cards')->insert([
                 'category_id' => DB::table('product_categories')->where('slug', $slug)->value('id'),
                 'name' => $name,
                 'caption' => null,
                 'href' => '/shop?category='.$slug,
                 'image' => '/assets/category/'.$image,
+                'mobile_image' => '/assets/category/'.$mobileImage,
                 'cta' => 'Shop Now',
                 'theme' => $theme,
                 'sort_order' => $order,
