@@ -145,7 +145,7 @@ class StoreProductController extends Controller
         $sections = SiteSetting::find('home_layout')?->payload ?? config('site-content.home_layout');
         $settings = collect($sections)->firstWhere('id', $section);
         abort_unless($settings && $settings['enabled'], 404);
-        $tab = $request->validate(['tab' => ['sometimes', 'in:top,new']])['tab'] ?? 'top';
+        $tab = $request->validate(['tab' => ['sometimes', 'in:top,new']])['tab'] ?? ($settings['type'] === 'newArrivals' ? 'new' : 'top');
 
         return $this->resolveHomepageProducts($settings, $tab);
     }
@@ -154,9 +154,9 @@ class StoreProductController extends Controller
     {
         abort_unless($request->user() instanceof Admin, 403);
         $data = $request->validate([
-            'type' => ['required', 'in:trending,collection,featured'],
+            'type' => ['required', 'in:trending,newArrivals,collection,featured'],
             'tab' => ['sometimes', 'in:top,new'], 'topSource' => ['sometimes', 'in:auto,picked'], 'newSource' => ['sometimes', 'in:auto,picked'],
-            'showNewArrivals' => ['sometimes', 'boolean'], 'source' => ['sometimes', 'in:products,collection,category,tag'],
+            'showNewArrivals' => ['sometimes', 'boolean'], 'showTrending' => ['sometimes', 'boolean'], 'source' => ['sometimes', 'in:products,collection,category,tag'],
             'sourceValue' => ['sometimes', 'nullable', 'string', 'max:255'], 'collection_id' => ['sometimes', 'nullable', 'integer'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'productIds' => ['sometimes', 'array', 'max:100'], 'productIds.*' => ['integer'],
@@ -164,15 +164,18 @@ class StoreProductController extends Controller
             'newProductIds' => ['sometimes', 'array', 'max:100'], 'newProductIds.*' => ['integer'],
         ]);
 
-        return $this->resolveHomepageProducts($data, $data['tab'] ?? 'top');
+        return $this->resolveHomepageProducts($data, $data['tab'] ?? ($data['type'] === 'newArrivals' ? 'new' : 'top'));
     }
 
     private function resolveHomepageProducts(array $settings, string $tab): JsonResponse
     {
         $query = $this->baseStoreQuery();
         $ids = null;
-        if ($settings['type'] === 'trending') {
+        if (in_array($settings['type'], ['trending', 'newArrivals'], true)) {
             if ($tab === 'new' && ($settings['showNewArrivals'] ?? true) === false) {
+                return response()->json([]);
+            }
+            if ($tab === 'top' && $settings['type'] === 'newArrivals' && ($settings['showTrending'] ?? true) === false) {
                 return response()->json([]);
             }
             $source = $tab === 'new' ? ($settings['newSource'] ?? 'auto') : ($settings['topSource'] ?? 'auto');
@@ -208,7 +211,7 @@ class StoreProductController extends Controller
             $query->latest('products.created_at');
         }
 
-        $products = $query->limit($settings['limit'] ?? ($settings['type'] === 'trending' ? 10 : 12))->get();
+        $products = $query->limit($settings['limit'] ?? (in_array($settings['type'], ['trending', 'newArrivals'], true) ? 10 : 12))->get();
         $this->primeVideoThumbnails($products);
 
         return response()->json($products->map(fn ($product) => $this->transformProduct($product)));

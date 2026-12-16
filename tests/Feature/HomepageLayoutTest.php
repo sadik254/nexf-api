@@ -44,4 +44,29 @@ class HomepageLayoutTest extends TestCase
             ->assertJsonValidationErrors('sections.0.hideOnDesktop')
             ->assertJsonFragment(['A section cannot be hidden on both desktop and mobile. Turn the section off instead.']);
     }
+
+    public function test_new_arrivals_persists_its_slider_and_can_hide_top_sellings(): void
+    {
+        $admin = Admin::create(['name' => 'Layout owner', 'email' => 'new-arrivals@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $sections = [[
+            'id' => 'new-arrivals',
+            'type' => 'newArrivals',
+            'enabled' => true,
+            'newSource' => 'auto',
+            'topSource' => 'auto',
+            'showTrending' => false,
+            'slider' => true,
+        ]];
+
+        $this->withToken($token)->postJson('/api/admin/homepage/layout', ['sections' => $sections])
+            ->assertOk()
+            ->assertJsonPath('0.type', 'newArrivals')
+            ->assertJsonPath('0.showTrending', false)
+            ->assertJsonPath('0.slider', true);
+        $this->getJson('/api/homepage/layout/new-arrivals/products?tab=top')->assertOk()->assertExactJson([]);
+        $this->getJson('/api/homepage/layout/new-arrivals/products')->assertOk();
+        $this->withToken($token)->postJson('/api/admin/homepage/preview-products', [...$sections[0], 'tab' => 'top'])
+            ->assertOk()->assertExactJson([]);
+    }
 }

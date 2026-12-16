@@ -38,7 +38,7 @@ class HomepageLayoutController extends Controller
         $data = $request->validate([
             'sections' => ['required', 'array', 'max:30'],
             'sections.*.id' => ['required', 'string', 'max:60', 'distinct'],
-            'sections.*.type' => ['required', Rule::in(['hero', 'trust', 'categories', 'trending', 'offerFour', 'offerWide', 'offerTwo', 'coupons', 'collection', 'reviews', 'featured', 'support', 'clients'])],
+            'sections.*.type' => ['required', Rule::in(['hero', 'trust', 'categories', 'trending', 'newArrivals', 'offerFour', 'offerWide', 'offerTwo', 'coupons', 'collection', 'reviews', 'featured', 'support', 'clients'])],
             'sections.*.enabled' => ['required', 'boolean'],
             'sections.*.hideOnDesktop' => ['sometimes', 'boolean'],
             'sections.*.hideOnMobile' => ['sometimes', 'boolean'],
@@ -49,6 +49,8 @@ class HomepageLayoutController extends Controller
             'sections.*.topSource' => ['sometimes', 'in:auto,picked'],
             'sections.*.newSource' => ['sometimes', 'in:auto,picked'],
             'sections.*.showNewArrivals' => ['sometimes', 'boolean'],
+            'sections.*.showTrending' => ['sometimes', 'boolean'],
+            'sections.*.slider' => ['sometimes', 'boolean'],
             'sections.*.source' => ['sometimes', 'in:collection,category,tag,products'],
             'sections.*.sourceValue' => ['sometimes', 'nullable', 'string', 'max:255'],
             'sections.*.limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
