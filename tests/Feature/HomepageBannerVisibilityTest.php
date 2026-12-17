@@ -38,4 +38,16 @@ class HomepageBannerVisibilityTest extends TestCase
         $this->withToken($token)->postJson("/api/admin/homepage/banners/{$banner->id}", ['text_alignment' => 'top'])
             ->assertOk()->assertJsonPath('banner.text_alignment', 'top');
     }
+
+    public function test_banner_accepts_white_instead_of_stone_theme(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'white-banner@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $banner = HomepageBanner::create(['placement' => 'hero', 'image' => 'https://example.test/hero.jpg', 'href' => '/', 'is_active' => true]);
+
+        $this->withToken($token)->postJson("/api/admin/homepage/banners/{$banner->id}", ['theme' => 'white'])
+            ->assertOk()->assertJsonPath('banner.theme', 'white');
+        $this->withToken($token)->postJson("/api/admin/homepage/banners/{$banner->id}", ['theme' => 'stone'])
+            ->assertUnprocessable()->assertJsonValidationErrors('theme');
+    }
 }

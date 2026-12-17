@@ -73,7 +73,7 @@ class HomepageBannerController extends Controller
             'placement' => [$creating ? 'required' : 'sometimes', 'in:hero,side_top,side_bottom'],
             'image' => [$creating ? 'required' : 'sometimes'],
             'cta' => ['sometimes', 'nullable', 'string', 'max:100'],
-            'theme' => ['sometimes', 'nullable', \Illuminate\Validation\Rule::in(['slate','gray','zinc','neutral','stone','red','orange','amber','yellow','lime','green','emerald','teal','cyan','sky','blue','indigo','violet','purple','fuchsia','pink','rose'])],
+            'theme' => ['sometimes', 'nullable', \Illuminate\Validation\Rule::in(['slate','gray','zinc','neutral','white','red','orange','amber','yellow','lime','green','emerald','teal','cyan','sky','blue','indigo','violet','purple','fuchsia','pink','rose'])],
             'href' => ['sometimes', 'string', 'max:2048'],
             'title' => ['sometimes', 'nullable', 'string', 'max:100'],
             'eyebrow' => ['sometimes', 'nullable', 'string', 'max:100'],
