@@ -41,6 +41,6 @@ class ProductListFiltersTest extends TestCase
         $basic = Admin::create(['name' => 'Staff', 'email' => 'list-staff@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
         $basicToken = $basic->createToken('test', ['admin:basic'])->plainTextToken;
         $this->withToken($basicToken)->getJson('/api/admin/products?scope=all')
-            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $house->id);
+            ->assertOk()->assertJsonPath('total', 3);
     }
 }

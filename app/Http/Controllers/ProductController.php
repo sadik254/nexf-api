@@ -49,7 +49,7 @@ class ProductController extends Controller
         if ($actor->isHouseStaff()) {
             $sellerIds = $this->houseDeliveryGroupSellerIds();
             $query->where(fn ($products) => $products->whereNull('seller_id')->orWhereIn('seller_id', $sellerIds));
-        } elseif ($request->query('scope') === 'all' && $actor->role === 'super_admin') {
+        } elseif ($request->query('scope') === 'all' && in_array($actor->role, ['super_admin', 'admin'], true)) {
             if ($request->query('seller_id') === 'house') $query->whereNull('seller_id');
             elseif ($request->filled('seller_id')) $query->where('seller_id', (int) $request->query('seller_id'));
         } else {
@@ -661,7 +661,7 @@ class ProductController extends Controller
         if ($sizeChartId === null) return;
 
         $chart = SizeChart::findOrFail($sizeChartId);
-        if ($actor instanceof Admin && ($chart->seller_id === null || ($actor->role === 'super_admin' && $sellerId !== null && (int) $chart->seller_id === $sellerId))) return;
+        if ($actor instanceof Admin && ($chart->seller_id === null || (in_array($actor->role, ['super_admin', 'admin'], true) && $sellerId !== null && (int) $chart->seller_id === $sellerId))) return;
         if ($actor instanceof Admin && $actor->role === 'staff') {
             $sellerIds = $this->houseDeliveryGroupSellerIds();
             if (($sellerId === null || in_array((int) $sellerId, $sellerIds, true))

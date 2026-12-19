@@ -21,7 +21,7 @@ class SizeChartController extends Controller
         if ($actor->role === 'staff') {
             $sellerIds = app(SharedDeliveryAccessService::class)->houseProductSellerIds();
             $query->where(fn ($charts) => $charts->whereNull('seller_id')->orWhereIn('seller_id', $sellerIds));
-        } elseif ($actor->role !== 'super_admin') {
+        } elseif (! in_array($actor->role, ['super_admin', 'admin'], true)) {
             $query->whereNull('seller_id');
         }
 
@@ -120,7 +120,7 @@ class SizeChartController extends Controller
         ]);
         if ($request->user() instanceof Seller) unset($data['seller_id']);
         elseif (array_key_exists('seller_id', $data) && $data['seller_id'] !== null) {
-            abort_unless($request->user() instanceof Admin && $request->user()->role === 'super_admin', 403);
+            abort_unless($request->user() instanceof Admin && in_array($request->user()->role, ['super_admin', 'admin'], true), 403);
         }
         if (!$partial && empty($data['url']) && empty($data['rows'])) {
             throw ValidationException::withMessages(['rows' => ['Add sizes and measurements to the chart.']]);
@@ -143,7 +143,7 @@ class SizeChartController extends Controller
 
     private function ensureAdminAccess(SizeChart $sizeChart, Request $request): void
     {
-        abort_unless($request->user() instanceof Admin && ($sizeChart->seller_id === null || $request->user()->role === 'super_admin'), 403, 'This is a seller size chart.');
+        abort_unless($request->user() instanceof Admin && ($sizeChart->seller_id === null || in_array($request->user()->role, ['super_admin', 'admin'], true)), 403, 'This is a seller size chart.');
     }
 
     private function ensureOwner(SizeChart $sizeChart, Seller $seller): void
