@@ -1,0 +1,135 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Admin;
+use App\Models\LandingPage;
+use App\Models\Product;
+use App\Models\Review;
+use App\Services\ProductHtmlSanitizer;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+class LandingPageController extends Controller
+{
+    private const RESERVED = ['about', 'account', 'api', 'assets', 'brands', 'cancellation', 'careers', 'cart', 'cdn-cgi', 'checkout', 'contact', 'dashboard', 'dev', 'forgot-password', 'icons', 'landing-preview', 'login', 'nxadmin', 'offers', 'privacy', 'product', 'products', 'register', 'reseller', 'returns', 'robots', 'search', 'seller', 'seller-onboarding', 'shipping', 'shop', 'sitemap', 'stores', 'terms', 'verify-email'];
+
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorizeEditor($request);
+
+        return response()->json(LandingPage::latest()->get()->map(fn ($page) => $this->shape($page))->values());
+    }
+
+    public function show(string $slug): JsonResponse
+    {
+        $page = LandingPage::where('slug', $slug)->where('enabled', true)->firstOrFail();
+        $data = $this->shape($page);
+        abort_if(count($data['products']) === 0, 404);
+
+        return response()->json($data);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $this->authorizeEditor($request);
+        $data = $this->validatePage($request);
+        try {
+            $page = LandingPage::create(['slug' => $data['slug'], 'enabled' => $data['enabled'], 'headline' => $data['headline'] ?? '', 'payload' => $data]);
+        } catch (QueryException $exception) {
+            if (LandingPage::where('slug', $data['slug'])->exists()) {
+                throw ValidationException::withMessages(['slug' => ['Another landing page uses this address, try another.']]);
+            }
+            throw $exception;
+        }
+
+        return response()->json($this->shape($page), 201);
+    }
+
+    public function update(Request $request, LandingPage $landingPage): JsonResponse
+    {
+        $this->authorizeEditor($request);
+        $data = $this->validatePage($request, $landingPage);
+        try {
+            $landingPage->update(['slug' => $data['slug'], 'enabled' => $data['enabled'], 'headline' => $data['headline'] ?? '', 'payload' => $data]);
+        } catch (QueryException $exception) {
+            if (LandingPage::where('slug', $data['slug'])->whereKeyNot($landingPage->id)->exists()) {
+                throw ValidationException::withMessages(['slug' => ['Another landing page uses this address, try another.']]);
+            }
+            throw $exception;
+        }
+
+        return response()->json($this->shape($landingPage->fresh()));
+    }
+
+    public function destroy(Request $request, LandingPage $landingPage): JsonResponse
+    {
+        $this->authorizeEditor($request);
+        $landingPage->delete();
+
+        return response()->json(['message' => 'Landing page deleted.']);
+    }
+
+    private function authorizeEditor(Request $request): void
+    {
+        abort_unless($request->user() instanceof Admin && in_array($request->user()->role, ['admin', 'super_admin'], true), 403);
+    }
+
+    private function validatePage(Request $request, ?LandingPage $page = null): array
+    {
+        $data = $request->validate([
+            'slug' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/', Rule::notIn(self::RESERVED), Rule::unique('landing_pages', 'slug')->ignore($page?->id)],
+            'enabled' => ['required', 'boolean'],
+            'products' => ['required', 'array', 'min:1', 'max:12'],
+            'products.*.id' => ['required', 'integer', 'distinct'],
+            'products.*.label' => ['nullable', 'string', 'max:24'],
+            'choiceTitle' => ['nullable', 'string', 'max:20'],
+            'theme' => ['required', Rule::in(['slate', 'gray', 'zinc', 'neutral', 'stone', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose'])],
+            'eyebrow' => ['nullable', 'string', 'max:40'], 'headline' => ['nullable', 'string', 'max:90'], 'subtitle' => ['nullable', 'string', 'max:220'],
+            'heroImage' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'cta' => ['nullable', 'string', 'max:24'],
+            'benefits' => ['present', 'array', 'max:8'], 'benefits.*.icon' => ['nullable', 'string', 'max:60'], 'benefits.*.title' => ['nullable', 'string', 'max:40'], 'benefits.*.text' => ['nullable', 'string', 'max:140'],
+            'video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'videoShape' => ['required', 'in:wide,tall'],
+            'photos' => ['present', 'array', 'max:12'], 'photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
+            'story' => ['nullable', 'string', 'max:100000'],
+            'reviewIds' => ['present', 'array', 'max:12'], 'reviewIds.*' => ['integer', 'distinct'],
+            'quotes' => ['present', 'array', 'max:8'], 'quotes.*.id' => ['required', 'string', 'max:100'], 'quotes.*.author' => ['required', 'string', 'max:50'], 'quotes.*.body' => ['required', 'string', 'max:400'], 'quotes.*.rating' => ['required', 'integer', 'between:1,5'], 'quotes.*.source' => ['required', Rule::in(['Facebook', 'Messenger', 'WhatsApp', 'Instagram', 'Phone call', 'Shop visit'])],
+            'faqs' => ['present', 'array', 'max:10'], 'faqs.*.question' => ['required', 'string', 'max:120'], 'faqs.*.answer' => ['required', 'string', 'max:500'],
+            'sections' => ['present', 'array', 'max:7'], 'sections.*.type' => ['required', 'distinct', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
+        ]);
+        $ids = collect($data['products'])->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $existing = Product::whereIn('id', $ids)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $data['products'] = array_values(array_filter($data['products'], fn ($item) => in_array((int) $item['id'], $existing, true)));
+        if (! $data['products']) {
+            throw ValidationException::withMessages(['products' => ['Choose at least one existing product.']]);
+        }
+        if (count($data['products']) > 1) {
+            $labels = array_map(fn ($item) => mb_strtolower(trim($item['label'] ?? '')), $data['products']);
+            if (in_array('', $labels, true) || count(array_unique($labels)) !== count($labels)) {
+                throw ValidationException::withMessages(['products' => ['Give each product a different label.']]);
+            }
+        }
+        $reviewIds = $data['reviewIds'];
+        if ($reviewIds && Review::whereIn('id', $reviewIds)->whereIn('product_id', $existing)->count() !== count($reviewIds)) {
+            throw ValidationException::withMessages(['reviewIds' => ['Choose reviews belonging to the selected products.']]);
+        }
+        $data['story'] = app(ProductHtmlSanitizer::class)->clean($data['story'] ?? '') ?? '';
+        foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video'] as $key) {
+            $data[$key] = $data[$key] ?? '';
+        }
+        $data['reviewIds'] = array_map('strval', $data['reviewIds']);
+
+        return $data;
+    }
+
+    private function shape(LandingPage $page): array
+    {
+        $data = $page->payload;
+        $products = Product::whereIn('id', collect($data['products'] ?? [])->pluck('id'))->get(['id', 'slug'])->keyBy('id');
+        $data['products'] = collect($data['products'] ?? [])->filter(fn ($item) => $products->has($item['id']))->map(fn ($item) => ['id' => (string) $item['id'], 'slug' => $products[$item['id']]->slug, 'label' => $item['label'] ?? ''])->values()->all();
+
+        return [...$data, 'id' => (string) $page->id, 'slug' => $page->slug, 'enabled' => $page->enabled, 'updatedAt' => $page->updated_at?->toISOString()];
+    }
+}

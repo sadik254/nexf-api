@@ -223,6 +223,7 @@ Route::get('/popups', [SitePopupController::class, 'publicIndex']);
 Route::get('/store/brands', [CatalogTermController::class, 'brands']);
 Route::get('/store/delivery-groups', [DeliveryGroupController::class, 'publicIndex']);
 Route::get('/marketing/pixels', [MarketingGroupController::class, 'publicIndex']);
+Route::get('/landing-pages/{slug}', [\App\Http\Controllers\LandingPageController::class, 'show']);
 Route::get('/store/tags', [CatalogTermController::class, 'tags']);
 Route::post('/coupons/validate', [CouponController::class, 'validateCode']);
 Route::post('/guest/orders/preview', [OrderController::class, 'previewGuest'])->middleware('throttle:30,1,guest-preview');
@@ -234,6 +235,10 @@ Route::post('/orders/{order}/payment', [ManualPaymentController::class, 'submit'
 Route::post('/orders/{order}/payment/cod', [ManualPaymentController::class, 'switchToCod'])->middleware('throttle:10,1,order-payment-submit');
 
 Route::prefix('admin')->group(function () {
+    Route::middleware(['sanctum.type:admin', 'perm:storefront.edit'])->get('/landing-pages', [\App\Http\Controllers\LandingPageController::class, 'index']);
+    Route::middleware(['sanctum.type:admin', 'perm:storefront.edit'])->post('/landing-pages', [\App\Http\Controllers\LandingPageController::class, 'store']);
+    Route::middleware(['sanctum.type:admin', 'perm:storefront.edit'])->post('/landing-pages/{landingPage}', [\App\Http\Controllers\LandingPageController::class, 'update']);
+    Route::middleware(['sanctum.type:admin', 'perm:storefront.edit'])->post('/landing-pages/{landingPage}/delete', [\App\Http\Controllers\LandingPageController::class, 'destroy']);
     Route::post('/login', [AdminController::class, 'login'])->middleware('throttle:auth-login');
     Route::post('/forgot-password', [AdminController::class, 'forgotPassword'])->middleware('throttle:auth-forgot');
     Route::post('/reset-password', [AdminController::class, 'resetPassword'])->middleware('throttle:auth-reset');

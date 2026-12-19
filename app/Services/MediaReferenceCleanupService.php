@@ -125,6 +125,7 @@ class MediaReferenceCleanupService
     private function jsonColumns(): array
     {
         return [
+            ['landing_pages', 'payload'],
             ['products', 'gallery'], ['products', 'videos'],
             ['reviews', 'images'], ['reviews', 'videos'],
             ['support_messages', 'attachments'],

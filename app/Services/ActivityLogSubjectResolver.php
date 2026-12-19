@@ -14,6 +14,7 @@ use App\Models\HomepageNotice;
 use App\Models\HomepageOfferBlock;
 use App\Models\HomepageOfferSet;
 use App\Models\MarketingGroup;
+use App\Models\LandingPage;
 use App\Models\MediaAsset;
 use App\Models\Order;
 use App\Models\PartnerWithdrawal;
@@ -43,7 +44,7 @@ class ActivityLogSubjectResolver
         'collections' => ProductCollection::class, 'coupons' => Coupon::class, 'delivery-groups' => DeliveryGroup::class,
         'fraud-guard/blocks' => FraudGuardBlock::class, 'fraud-guard/rules' => FraudGuardRule::class,
         'homepage/banners' => HomepageBanner::class, 'homepage/notices' => HomepageNotice::class,
-        'homepage/offer-sets' => HomepageOfferSet::class, 'marketing-groups' => MarketingGroup::class,
+        'homepage/offer-sets' => HomepageOfferSet::class, 'marketing-groups' => MarketingGroup::class, 'landing-pages' => LandingPage::class,
         'media' => MediaAsset::class, 'orders' => Order::class, 'payouts/withdraw' => PartnerWithdrawal::class, 'payment-methods' => PaymentMethod::class,
         'product-categories' => ProductCategory::class, 'product-category-options' => ProductCategory::class,
         'products/variations' => ProductVariation::class, 'products/lots' => ProductLot::class,
