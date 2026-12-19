@@ -24,6 +24,27 @@ class MarketingAttributionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_activity_log_records_token_changes_without_plaintext_or_ciphertext(): void
+    {
+        $admin = Admin::create(['name' => 'Owner', 'email' => 'pixel-audit@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $input = ['name' => 'Pixel group', 'pixel_id' => '123456789', 'tiktok_pixel_id' => 'ABC123', 'is_active' => true, 'includes_house' => true, 'seller_ids' => []];
+        $id = $this->withToken($token)->postJson('/api/admin/marketing-groups', [...$input, 'capi_access_token' => 'meta-secret-value', 'tiktok_access_token' => 'tiktok-secret-value'])->assertCreated()->json('id');
+        $group = MarketingGroup::findOrFail($id);
+        $ciphertexts = [$group->getRawOriginal('capi_access_token'), $group->getRawOriginal('tiktok_access_token')];
+        $this->withToken($token)->postJson("/api/admin/marketing-groups/{$id}", [...$input, 'capi_access_token' => 'new-meta-secret', 'clear_tiktok_access_token' => true])->assertOk();
+
+        $logs = \App\Models\AuditLog::where('subject_type', 'marketing_group')->where('subject_id', $id)->orderBy('id')->get();
+        $this->assertCount(2, $logs);
+        $encoded = $logs->toJson();
+        foreach (['meta-secret-value', 'tiktok-secret-value', 'new-meta-secret', ...$ciphertexts, MarketingGroup::findOrFail($id)->getRawOriginal('capi_access_token')] as $secret) {
+            $this->assertStringNotContainsString($secret, $encoded);
+        }
+        $changes = collect($logs->last()->changes)->keyBy('label');
+        $this->assertSame(['label' => 'Conversions API token', 'from' => null, 'to' => 'Changed'], $changes['Conversions API token']);
+        $this->assertSame(['label' => 'TikTok access token', 'from' => null, 'to' => 'Removed'], $changes['TikTok access token']);
+    }
+
     public function test_checkout_freezes_a_house_group_purchase_from_saved_order_amounts(): void
     {
         $customer = Customer::create(['name' => 'Pixel buyer', 'email' => 'pixel@example.test', 'password' => 'password123']);
