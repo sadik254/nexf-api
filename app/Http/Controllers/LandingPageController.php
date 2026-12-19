@@ -119,6 +119,7 @@ class LandingPageController extends Controller
         foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video'] as $key) {
             $data[$key] = $data[$key] ?? '';
         }
+        $data = $this->normalizeText($data);
         $data['reviewIds'] = array_map('strval', $data['reviewIds']);
 
         return $data;
@@ -126,10 +127,26 @@ class LandingPageController extends Controller
 
     private function shape(LandingPage $page): array
     {
-        $data = $page->payload;
+        $data = $this->normalizeText($page->payload);
         $products = Product::whereIn('id', collect($data['products'] ?? [])->pluck('id'))->get(['id', 'slug'])->keyBy('id');
         $data['products'] = collect($data['products'] ?? [])->filter(fn ($item) => $products->has($item['id']))->map(fn ($item) => ['id' => (string) $item['id'], 'slug' => $products[$item['id']]->slug, 'label' => $item['label'] ?? ''])->values()->all();
 
         return [...$data, 'id' => (string) $page->id, 'slug' => $page->slug, 'enabled' => $page->enabled, 'updatedAt' => $page->updated_at?->toISOString()];
+    }
+
+    private function normalizeText(array $data): array
+    {
+        foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video', 'story'] as $key) {
+            $data[$key] = $data[$key] ?? '';
+        }
+        foreach (['benefits' => ['icon', 'title', 'text'], 'sections' => ['title']] as $key => $fields) {
+            foreach ($data[$key] ?? [] as $index => $item) {
+                foreach ($fields as $field) {
+                    $data[$key][$index][$field] = $item[$field] ?? '';
+                }
+            }
+        }
+
+        return $data;
     }
 }

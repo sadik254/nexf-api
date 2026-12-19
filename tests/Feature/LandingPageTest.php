@@ -25,12 +25,13 @@ class LandingPageTest extends TestCase
             'products' => [['id' => (string) $product->id, 'slug' => 'ignored', 'label' => '']],
             'choiceTitle' => 'Color', 'theme' => 'blue', 'headline' => 'Polo offer',
             'heroImage' => 'https://cdn.example.test/polo.png', 'video' => '', 'videoShape' => 'wide',
-            'benefits' => [], 'photos' => ['https://cdn.example.test/polo.png'],
-            'story' => '<p>Fine</p><script>alert(1)</script>', 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => [],
+            'benefits' => [['icon' => '', 'title' => '', 'text' => '']], 'photos' => ['https://cdn.example.test/polo.png'],
+            'story' => '<p>Fine</p><script>alert(1)</script>', 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => [['type' => 'benefits', 'enabled' => false, 'title' => '']],
         ];
         $response = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated();
         $id = $response->json('id');
-        $response->assertJsonPath('products.0.slug', 'old-polo')->assertJsonMissing(['story' => $payload['story']]);
+        $response->assertJsonPath('products.0.slug', 'old-polo')->assertJsonMissing(['story' => $payload['story']])
+            ->assertJsonPath('benefits.0.title', '')->assertJsonPath('benefits.0.text', '')->assertJsonPath('sections.0.title', '');
         $this->assertDatabaseHas('audit_logs', ['subject_type' => 'landing_page', 'subject_id' => $id, 'subject_label' => 'Polo offer']);
         $staff = Admin::create(['name' => 'Staff', 'email' => 'landing-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
         $staffToken = $staff->createToken('test', ['admin:basic'])->plainTextToken;
@@ -38,6 +39,13 @@ class LandingPageTest extends TestCase
         $this->withToken($staffToken)->postJson('/api/admin/landing-pages', $payload)->assertForbidden();
         $product->update(['slug' => 'new-polo']);
         $this->getJson('/api/landing-pages/campaign-polo')->assertOk()->assertJsonPath('products.0.slug', 'new-polo');
+        $page = LandingPage::findOrFail($id);
+        $saved = $page->payload;
+        $saved['benefits'][0]['title'] = null;
+        $saved['sections'][0]['title'] = null;
+        $page->update(['payload' => $saved]);
+        $this->getJson('/api/landing-pages/campaign-polo')->assertOk()
+            ->assertJsonPath('benefits.0.title', '')->assertJsonPath('sections.0.title', '');
         $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'headline' => 'Updated offer', 'enabled' => false])->assertOk();
         $this->getJson('/api/landing-pages/campaign-polo')->assertNotFound();
         $this->assertDatabaseHas('audit_logs', ['subject_type' => 'landing_page', 'subject_id' => $id, 'subject_label' => 'Updated offer', 'action' => 'landing_page.updated']);
