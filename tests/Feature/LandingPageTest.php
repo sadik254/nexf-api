@@ -15,6 +15,24 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_eyebrow_icon_is_saved_and_defaults_to_empty(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-icon@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'landing-icon-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'landing-icon-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = [
+            'slug' => 'landing-icon', 'enabled' => true, 'products' => [['id' => $product->id]], 'theme' => 'blue',
+            'videoShape' => 'wide', 'benefits' => [], 'photos' => [], 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => [],
+        ];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->assertJsonPath('eyebrowIcon', '')->json('id');
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'eyebrowIcon' => 'Sparkles'])
+            ->assertOk()->assertJsonPath('eyebrowIcon', 'Sparkles');
+        $this->getJson('/api/landing-pages/landing-icon')->assertOk()->assertJsonPath('eyebrowIcon', 'Sparkles');
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'eyebrowIcon' => str_repeat('x', 61)])
+            ->assertUnprocessable()->assertJsonValidationErrors('eyebrowIcon');
+    }
+
     public function test_device_visibility_is_saved_as_booleans_and_conflicting_choices_are_rejected(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-visibility@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

@@ -93,6 +93,7 @@ class LandingPageController extends Controller
             'choiceTitle' => ['nullable', 'string', 'max:20'],
             'theme' => ['required', Rule::in(['slate', 'gray', 'zinc', 'neutral', 'stone', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose'])],
             'eyebrow' => ['nullable', 'string', 'max:40'], 'headline' => ['nullable', 'string', 'max:90'], 'subtitle' => ['nullable', 'string', 'max:220'],
+            'eyebrowIcon' => ['nullable', 'string', 'max:60'],
             'heroImage' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'cta' => ['nullable', 'string', 'max:24'],
             'benefits' => ['present', 'array', 'max:8'], 'benefits.*.icon' => ['nullable', 'string', 'max:60'], 'benefits.*.title' => ['nullable', 'string', 'max:40'], 'benefits.*.text' => ['nullable', 'string', 'max:140'],
             'video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'videoShape' => ['required', 'in:wide,tall'],
@@ -163,7 +164,7 @@ class LandingPageController extends Controller
             throw ValidationException::withMessages(['reviewIds' => ['Choose reviews belonging to the selected products.']]);
         }
         $data['story'] = app(ProductHtmlSanitizer::class)->clean($data['story'] ?? '') ?? '';
-        foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video'] as $key) {
+        foreach (['choiceTitle', 'eyebrow', 'eyebrowIcon', 'headline', 'subtitle', 'heroImage', 'cta', 'video'] as $key) {
             $data[$key] = $data[$key] ?? '';
         }
         foreach ($data['sections'] as $index => $section) {
@@ -218,7 +219,7 @@ class LandingPageController extends Controller
 
     private function normalizeText(array $data): array
     {
-        foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video', 'story'] as $key) {
+        foreach (['choiceTitle', 'eyebrow', 'eyebrowIcon', 'headline', 'subtitle', 'heroImage', 'cta', 'video', 'story'] as $key) {
             $data[$key] = $data[$key] ?? '';
         }
         foreach (['benefits' => ['icon', 'title', 'text'], 'sections' => ['title']] as $key => $fields) {
