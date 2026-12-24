@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Admin;
 use App\Models\LandingPage;
+use App\Models\MediaAsset;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Services\MediaReferenceCleanupService;
@@ -13,6 +14,35 @@ use Tests\TestCase;
 class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_video_thumbnail_frames_are_computed_for_all_landing_page_video_locations(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-frames@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'landing-frames']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'landing-frames-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $urls = ['https://cdn.example.test/a.mp4', 'https://cdn.example.test/b.mp4', 'https://cdn.example.test/c.mp4', 'https://cdn.example.test/d.mp4'];
+        foreach ($urls as $index => $url) {
+            MediaAsset::create(['owner_type' => 'admin', 'owner_id' => $admin->id, 'source' => 'upload', 'url' => $url, 'file_name' => "frame-{$index}.mp4", 'mime_type' => 'video/mp4', 'thumbnail_time_seconds' => $index + 0.5]);
+        }
+        $payload = [
+            'slug' => 'landing-frames', 'enabled' => true, 'products' => [['id' => $product->id]],
+            'theme' => 'blue', 'headline' => 'Polo', 'videoShape' => 'wide', 'video' => $urls[0],
+            'storyMedia' => [['kind' => 'video', 'url' => $urls[1]]], 'benefits' => [], 'photos' => [],
+            'reviewIds' => [], 'quotes' => [], 'faqs' => [],
+            'sections' => [['type' => 'video', 'enabled' => true], ['type' => 'video', 'enabled' => true, 'content' => ['video' => $urls[2], 'storyMedia' => [['kind' => 'video', 'url' => $urls[3]]]]]],
+        ];
+        $expected = [$urls[0] => 0.5, $urls[1] => 1.5, $urls[2] => 2.5, $urls[3] => 3.5];
+        $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->assertJsonPath('videoThumbs', $expected);
+        $this->getJson('/api/landing-pages/landing-frames')->assertOk()->assertJsonPath('videoThumbs', $expected);
+        $this->withToken($token)->getJson('/api/admin/landing-pages')->assertOk()->assertJsonPath('0.videoThumbs', $expected);
+        MediaAsset::where('url', $urls[0])->update(['thumbnail_time_seconds' => 9.5]);
+        $expected[$urls[0]] = 9.5;
+        $this->getJson('/api/landing-pages/landing-frames')->assertOk()->assertJsonPath('videoThumbs', $expected);
+        MediaAsset::query()->update(['thumbnail_time_seconds' => null]);
+        $response = $this->getJson('/api/landing-pages/landing-frames')->assertOk();
+        $this->assertSame('{}', json_encode(json_decode($response->getContent())->videoThumbs));
+    }
 
     public function test_related_products_settings_preserve_zero_null_and_legacy_defaults(): void
     {

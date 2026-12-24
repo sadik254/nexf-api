@@ -7,6 +7,7 @@ use App\Models\LandingPage;
 use App\Models\Product;
 use App\Models\Review;
 use App\Services\ProductHtmlSanitizer;
+use App\Services\ProductVideoThumbnailService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,7 +22,10 @@ class LandingPageController extends Controller
     {
         $this->authorizeEditor($request);
 
-        return response()->json(LandingPage::latest()->get()->map(fn ($page) => $this->shape($page))->values());
+        $pages = LandingPage::latest()->get();
+        $thumbnails = app(ProductVideoThumbnailService::class)->forUrls($pages->flatMap(fn ($page) => $this->videoUrls($page->payload)));
+
+        return response()->json($pages->map(fn ($page) => $this->shape($page, $thumbnails))->values());
     }
 
     public function show(string $slug): JsonResponse
@@ -164,13 +168,30 @@ class LandingPageController extends Controller
         return $data;
     }
 
-    private function shape(LandingPage $page): array
+    private function shape(LandingPage $page, ?array $thumbnails = null): array
     {
         $data = $this->normalizeText($page->payload);
         $products = Product::whereIn('id', collect($data['products'] ?? [])->pluck('id'))->get(['id', 'slug'])->keyBy('id');
         $data['products'] = collect($data['products'] ?? [])->filter(fn ($item) => $products->has($item['id']))->map(fn ($item) => ['id' => (string) $item['id'], 'slug' => $products[$item['id']]->slug, 'label' => $item['label'] ?? ''])->values()->all();
 
-        return [...$data, 'id' => (string) $page->id, 'slug' => $page->slug, 'enabled' => $page->enabled, 'updatedAt' => $page->updated_at?->toISOString()];
+        $urls = $this->videoUrls($data);
+        $thumbnails ??= app(ProductVideoThumbnailService::class)->forUrls($urls);
+        $videoThumbs = array_intersect_key($thumbnails, array_fill_keys($urls, true));
+
+        return [...$data, 'id' => (string) $page->id, 'slug' => $page->slug, 'enabled' => $page->enabled, 'updatedAt' => $page->updated_at?->toISOString(), 'videoThumbs' => (object) $videoThumbs];
+    }
+
+    private function videoUrls(array $data): array
+    {
+        $contents = collect([$data])->merge(collect($data['sections'] ?? [])->pluck('content')->filter(fn ($content) => is_array($content)));
+
+        return $contents->flatMap(function ($content) {
+            $gridVideos = collect($content['storyMedia'] ?? [])
+                ->filter(fn ($item) => is_array($item) && ($item['kind'] ?? null) === 'video')
+                ->pluck('url');
+
+            return $gridVideos->prepend($content['video'] ?? null);
+        })->filter(fn ($url) => is_string($url) && $url !== '')->unique()->values()->all();
     }
 
     private function normalizeText(array $data): array
