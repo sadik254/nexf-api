@@ -265,6 +265,7 @@ class InventoryService
         $variation = $variationId ? ProductVariation::query()->with('product:id,seller_id,name,option_groups')->find($variationId) : null;
         $product = $variation?->product ?? ($productId ? Product::query()->find($productId) : null);
         if (! $product) return;
+        if (! app(InventoryStockAlertStateService::class)->claim($product->id, $variationId, $available)) return;
 
         $name = $product->name;
         $subject = "product:{$product->id}";

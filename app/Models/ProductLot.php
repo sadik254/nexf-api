@@ -7,6 +7,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProductLot extends Model
 {
+    protected static function booted(): void
+    {
+        static::created(fn (ProductLot $lot) => app(\App\Services\InventoryStockAlertStateService::class)->resetIfRestocked($lot));
+        static::updated(function (ProductLot $lot): void {
+            if ($lot->wasChanged('quantity_remaining') && (int) $lot->quantity_remaining > (int) $lot->getOriginal('quantity_remaining')) {
+                app(\App\Services\InventoryStockAlertStateService::class)->resetIfRestocked($lot);
+            }
+        });
+    }
+
     protected $fillable = [
         'product_id',
         'variation_id',

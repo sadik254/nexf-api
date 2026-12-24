@@ -42,8 +42,34 @@ class InventoryStockAlertTest extends TestCase
 
         ProductLot::create(['product_id' => $product->id, 'lot_number' => 'RESTOCK', 'buying_price' => 45, 'selling_price' => 100, 'quantity' => 2, 'quantity_remaining' => 2, 'received_at' => now()->addMinute()]);
         $inventory->consumeProduct($product, 2, null);
+        $this->assertSame(1, ConsoleNotification::where('recipient_type', 'admin')->where('recipient_id', $admin->id)->where('type', 'out_of_stock')->count());
 
+        ProductLot::create(['product_id' => $product->id, 'lot_number' => 'FULL-RESTOCK', 'buying_price' => 45, 'selling_price' => 100, 'quantity' => 6, 'quantity_remaining' => 6]);
+        $inventory->consumeProduct($product, 6, null);
         $this->assertSame(2, ConsoleNotification::where('recipient_type', 'admin')->where('recipient_id', $admin->id)->where('type', 'out_of_stock')->count());
+    }
+
+    public function test_only_one_low_alert_is_sent_until_stock_is_restored_above_five(): void
+    {
+        $admin = Admin::create(['name' => 'Inventory admin', 'email' => 'inventory-cycle@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $category = ProductCategory::create(['name' => 'Cycle alerts', 'slug' => 'cycle-alerts']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Hat', 'slug' => 'cycle-hat', 'product_type' => 'simple', 'status' => 'active', 'default_selling_price' => 100]);
+        $lot = ProductLot::create(['product_id' => $product->id, 'lot_number' => 'HAT', 'buying_price' => 40, 'selling_price' => 100, 'quantity' => 5, 'quantity_remaining' => 5]);
+        $inventory = app(InventoryService::class);
+        $inventory->consumeProduct($product, 1, null);
+        $inventory->consumeProduct($product, 1, null);
+        $inventory->consumeProduct($product, 3, null);
+        $alerts = fn ($type) => ConsoleNotification::where('recipient_type', 'admin')->where('recipient_id', $admin->id)->where('type', $type)->count();
+        $this->assertSame(1, $alerts('restock_low'));
+        $this->assertSame(1, $alerts('out_of_stock'));
+        $lot->fresh()->increment('quantity_remaining', 3);
+        $inventory->consumeProduct($product, 3, null);
+        $this->assertSame(1, $alerts('out_of_stock'));
+        $lot->fresh()->increment('quantity_remaining', 6);
+        $inventory->consumeProduct($product, 1, null);
+        $inventory->consumeProduct($product, 5, null);
+        $this->assertSame(2, $alerts('restock_low'));
+        $this->assertSame(2, $alerts('out_of_stock'));
     }
 
     public function test_out_of_stock_variation_names_the_selected_options(): void
@@ -58,7 +84,7 @@ class InventoryStockAlertTest extends TestCase
             ],
         ]);
         $variation = ProductVariation::create(['product_id' => $product->id, 'attributes' => ['color' => 'blue', 'size' => 'xl'], 'default_selling_price' => 100, 'is_active' => true]);
-        ProductLot::create(['variation_id' => $variation->id, 'lot_number' => 'BLUE-XL', 'buying_price' => 40, 'selling_price' => 100, 'quantity' => 1, 'quantity_remaining' => 1]);
+        $lot = ProductLot::create(['variation_id' => $variation->id, 'lot_number' => 'BLUE-XL', 'buying_price' => 40, 'selling_price' => 100, 'quantity' => 1, 'quantity_remaining' => 1]);
 
         app(InventoryService::class)->consumeVariation($variation, 1, null);
 
@@ -66,5 +92,8 @@ class InventoryStockAlertTest extends TestCase
             'recipient_type' => 'admin', 'recipient_id' => $admin->id, 'type' => 'out_of_stock',
             'title' => 'Out of stock: Panjabi (Blue / XL)', 'body' => 'No stock left.',
         ]);
+        $lot->fresh()->update(['quantity_remaining' => 6]);
+        app(InventoryService::class)->consumeVariation($variation, 6, null);
+        $this->assertSame(2, ConsoleNotification::where('recipient_type', 'admin')->where('recipient_id', $admin->id)->where('type', 'out_of_stock')->count());
     }
 }
