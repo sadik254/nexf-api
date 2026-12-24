@@ -187,7 +187,10 @@ class ResellerController extends Controller
         $month = $request->query('month');
         $from = $month ? now()->createFromFormat('Y-m', $month)->startOfMonth() : now()->startOfMonth();
         $to = $from->copy()->endOfMonth();
-        $resellers = Reseller::query()->where('is_active', true)->get()->map(fn (Reseller $reseller) => $this->withMonth($reseller, $from, $to));
+        $resellers = Reseller::query()
+            ->where(fn ($query) => $query->where('is_active', true)
+                ->orWhereHas('orders', fn ($orders) => $orders->withTrashed()->whereBetween('orders.created_at', [$from, $to])))
+            ->get()->map(fn (Reseller $reseller) => $this->withMonth($reseller, $from, $to));
         return response()->json(['month' => $from->format('Y-m'), 'resellers' => $resellers, 'commission_total' => round($resellers->sum('commission_earned'), 2)]);
     }
 

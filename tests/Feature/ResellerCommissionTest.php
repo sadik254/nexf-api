@@ -14,6 +14,27 @@ class ResellerCommissionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_suspended_resellers_with_orders_in_the_report_month_are_included(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'commission-owner@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $active = Reseller::create(['name' => 'Active', 'email' => 'commission-active@example.test', 'password' => 'password123', 'is_active' => true, 'commission_rate' => 10, 'monthly_target' => 1]);
+        $suspended = Reseller::create(['name' => 'Suspended', 'email' => 'commission-suspended@example.test', 'password' => 'password123', 'is_active' => false, 'commission_rate' => 10, 'monthly_target' => 1]);
+        $other = Reseller::create(['name' => 'Other', 'email' => 'commission-other@example.test', 'password' => 'password123', 'is_active' => false, 'commission_rate' => 10, 'monthly_target' => 1]);
+        $order = Order::create(['order_number' => 'RES-OLD', 'reseller_id' => $suspended->id, 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 500, 'total' => 500, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $order->forceFill(['created_at' => '2026-10-15 12:00:00'])->save();
+        OrderItem::create(['order_id' => $order->id, 'product_name' => 'Shirt', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 100, 'line_subtotal' => 500, 'line_cost' => 100, 'line_profit' => 400]);
+
+        $october = $this->withToken($token)->getJson('/api/admin/commissions?month=2026-10')->assertOk()->assertJsonPath('commission_total', 50)->json('resellers');
+        $byId = collect($october)->keyBy('id');
+        $this->assertTrue($byId->has($active->id));
+        $this->assertSame(50.0, (float) $byId[$suspended->id]['commission_earned']);
+        $this->assertFalse($byId->has($other->id));
+        $november = collect($this->withToken($token)->getJson('/api/admin/commissions?month=2026-11')->assertOk()->assertJsonPath('commission_total', 0)->json('resellers'))->keyBy('id');
+        $this->assertTrue($november->has($active->id));
+        $this->assertFalse($november->has($suspended->id));
+    }
+
     public function test_commission_is_zero_below_target_and_applies_to_delivered_attributed_sales(): void
     {
         $admin = Admin::create(['name' => 'Super', 'email' => 'reseller-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
