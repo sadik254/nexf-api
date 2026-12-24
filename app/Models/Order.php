@@ -187,6 +187,33 @@ class Order extends Model
         ])->values()->all());
     }
 
+    /** @return list<array{label: string, amount: float}> */
+    public function discountLines(): array
+    {
+        $left = round((float) $this->discount_total, 2);
+        if ($left <= 0) return [];
+
+        $discounts = $this->applied_discounts;
+        if ($discounts === [] && $this->coupon_code && ! $this->coupon?->is_automatic && ! str_starts_with(strtoupper($this->coupon_code), 'AUTO-')) {
+            return [['label' => "Coupon ({$this->coupon_code})", 'amount' => $left]];
+        }
+
+        $lines = [];
+        foreach ($discounts as $discount) {
+            $automatic = $discount['kind'] === 'automatic';
+            if ($discount['shipping'] || ($automatic && $discount['shipping'] === null)) continue;
+            if ($automatic && (! $discount['name'] || $discount['name'] === $discount['code'])) continue;
+            $amount = round(min($left, $discount['amount']), 2);
+            if ($amount <= 0) continue;
+            $label = $automatic ? $discount['name'] : (! empty($discount['code']) ? "Coupon ({$discount['code']})" : 'Discount');
+            $lines[] = ['label' => $label, 'amount' => $amount];
+            $left = round($left - $amount, 2);
+        }
+        if ($left > 0) $lines[] = ['label' => 'Discount', 'amount' => $left];
+
+        return $lines;
+    }
+
     protected function payable(): \Illuminate\Database\Eloquent\Casts\Attribute
     {
         return \Illuminate\Database\Eloquent\Casts\Attribute::get(fn () => round(max(0, (float) $this->total - (float) ($this->wallet_amount ?? 0)), 2));

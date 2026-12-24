@@ -173,13 +173,15 @@
             $storeShipping = (float) ($storeGroup?->shipping_charge ?? 0);
             $storeMethod = $storeGroup?->shipping_method_name ?? $order->shipping_method_name;
             $storeDiscount = (float) ($storeGroup?->discount_share ?? 0);
+            $discountLines = $order->discountLines();
+            $storeDiscountLabel = count($discountLines) === 1 ? $discountLines[0]['label'] : 'Discount';
             $storeTotal = round($storeSubtotal + $storeShipping - $storeDiscount, 2);
             $storePrepaid = min($storeTotal, round((float) $storeGroups->sum('prepaid_amount'), 2));
         @endphp
         <tr><td style="padding:10px 0 3px;">Subtotal</td><td align="right" style="padding:10px 0 3px;">{{ $money($storeSubtotal) }}</td></tr>
         <tr><td style="padding:3px 0;">Delivery{{ $storeMethod ? ' ('.$storeMethod.')' : '' }}</td><td align="right" style="padding:3px 0;">{{ $storeShipping > 0 ? $money($storeShipping) : 'Free' }}</td></tr>
         @if ($storeDiscount > 0)
-            <tr><td style="padding:3px 0;color:#047857;">{{ $order->coupon_code ? 'Coupon ('.$order->coupon_code.')' : 'Discount' }}</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($storeDiscount) }}</td></tr>
+            <tr><td style="padding:3px 0;color:#047857;">{{ $storeDiscountLabel }}</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($storeDiscount) }}</td></tr>
         @endif
         @if ($storePrepaid > 0)
             <tr><td style="padding:3px 0;color:#047857;">Paid in advance</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($storePrepaid) }}</td></tr>
@@ -195,9 +197,9 @@
         @if ($order->shipping_charge !== null)
             <tr><td style="padding:3px 0;">Delivery{{ $order->shipping_method_name ? ' ('.$order->shipping_method_name.')' : '' }}</td><td align="right" style="padding:3px 0;">{{ (float) $order->shipping_charge > 0 ? $money($order->shipping_charge) : 'Free' }}</td></tr>
         @endif
-        @if ((float) $order->discount_total > 0)
-            <tr><td style="padding:3px 0;color:#047857;">{{ $order->coupon_code ? 'Coupon ('.$order->coupon_code.')' : 'Discount' }}</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($order->discount_total) }}</td></tr>
-        @endif
+        @foreach ($order->discountLines() as $line)
+            <tr><td style="padding:3px 0;color:#047857;">{{ $line['label'] }}</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($line['amount']) }}</td></tr>
+        @endforeach
         @php($walletPart = (float) $order->wallet_amount > 0 && (float) $order->wallet_amount < (float) $order->total ? (float) $order->wallet_amount : 0)
         @if ($walletPart > 0)
             <tr><td style="padding:3px 0;color:#047857;">NEXF Balance</td><td align="right" style="padding:3px 0;color:#047857;">−{{ $money($walletPart) }}</td></tr>
