@@ -87,9 +87,15 @@ class HomepageBannerController extends Controller
             $request->validate(['image' => ['file', 'image', 'max:5120']]);
         } elseif (isset($data['image'])) {
             $request->validate(['image' => ['string', 'url', 'max:2048', 'regex:/^https:\/\//']]);
-            $asset = \App\Models\MediaAsset::where('url', $data['image'])->where('owner_type', 'admin')->where('owner_id', $request->user()->id)->first();
             $existing = $request->route('homepageBanner');
-            if (!$asset && (!$existing || $existing->image !== $data['image'])) {
+            $actor = $request->user();
+            $imageInLibrary = \App\Models\MediaAsset::query()
+                ->where('url', $data['image'])
+                ->whereIn('owner_type', ['admin', 'seller'])
+                ->where('mime_type', 'like', 'image/%')
+                ->when($actor instanceof Admin && $actor->isHouseStaff(), fn ($query) => $query->whereHas('storeLibraries', fn ($libraries) => $libraries->where('library_key', 'house')))
+                ->exists();
+            if (!$imageInLibrary && (!$existing || $existing->image !== $data['image'])) {
                 throw ValidationException::withMessages(['image' => 'Choose an image from your media library.']);
             }
         }
