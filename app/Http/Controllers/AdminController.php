@@ -143,12 +143,8 @@ class AdminController extends Controller
             'role' => ['nullable', 'in:admin,staff,moderator'],
         ]);
 
-        if (Admin::where('email', $data['email'])->exists()) {
-            throw ValidationException::withMessages(['email' => ['Email already taken.']]);
-        }
-        if (!empty($data['phone']) && Admin::where('phone', $data['phone'])->exists()) {
-            throw ValidationException::withMessages(['phone' => ['Phone already taken.']]);
-        }
+        $this->refuseTakenContact('email', $data['email']);
+        $this->refuseTakenContact('phone', $data['phone'] ?? null);
 
         $imageUrl = null;
         if ($request->hasFile('image')) {
@@ -227,23 +223,8 @@ class AdminController extends Controller
             return response()->json(['message' => 'Only a super admin can assign the super admin role.'], 403);
         }
 
-        if ($request->filled('email')) {
-            $emailExists = Admin::where('email', $data['email'])
-                ->where('id', '!=', $admin->id)
-                ->exists();
-            if ($emailExists) {
-                throw ValidationException::withMessages(['email' => ['Email already taken.']]);
-            }
-        }
-
-        if ($request->filled('phone')) {
-            $phoneExists = Admin::where('phone', $data['phone'])
-                ->where('id', '!=', $admin->id)
-                ->exists();
-            if ($phoneExists) {
-                throw ValidationException::withMessages(['phone' => ['Phone already taken.']]);
-            }
-        }
+        $this->refuseTakenContact('email', $data['email'] ?? null, $admin->id);
+        $this->refuseTakenContact('phone', $data['phone'] ?? null, $admin->id);
 
         if (array_key_exists('role', $data) && $admin->role === 'super_admin' && $data['role'] !== 'super_admin' && $this->activeSuperAdminCount() < 2) {
             return response()->json(['message' => 'At least one active super admin is required.'], 422);
@@ -297,6 +278,19 @@ class AdminController extends Controller
         $admin->delete();
 
         return response()->json(['message' => 'Admin soft-deleted successfully.']);
+    }
+
+    private function refuseTakenContact(string $field, ?string $value, ?int $ignoreId = null): void
+    {
+        if (blank($value)) return;
+        $owner = Admin::withTrashed()->where($field, $value)->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))->first();
+        if (! $owner) return;
+        $label = $field === 'email' ? 'email' : 'phone number';
+        throw ValidationException::withMessages([$field => [match (true) {
+            $owner->trashed() => "This {$label} belongs to a deleted login. Use another one.",
+            ! $owner->is_active => "This {$label} belongs to a suspended login. Restore it from Users instead.",
+            default => "This {$label} is already registered.",
+        }]]);
     }
 
     public function sendPasswordReset(Admin $admin, Request $request): JsonResponse
@@ -377,26 +371,10 @@ class AdminController extends Controller
             'clear_image' => ['sometimes', 'boolean'],
         ]);
 
+        $this->refuseTakenContact('email', $data['email'] ?? null, $admin->id);
+        $this->refuseTakenContact('phone', $data['phone'] ?? null, $admin->id);
         if ($request->has('email') && strcasecmp((string) $data['email'], (string) $admin->email) !== 0) {
             throw ValidationException::withMessages(['email' => ['Verify the new email to change it.']]);
-        }
-
-        if ($request->filled('email')) {
-            $emailExists = Admin::where('email', $data['email'])
-                ->where('id', '!=', $admin->id)
-                ->exists();
-            if ($emailExists) {
-                throw ValidationException::withMessages(['email' => ['Email already taken.']]);
-            }
-        }
-
-        if ($request->filled('phone')) {
-            $phoneExists = Admin::where('phone', $data['phone'])
-                ->where('id', '!=', $admin->id)
-                ->exists();
-            if ($phoneExists) {
-                throw ValidationException::withMessages(['phone' => ['Phone already taken.']]);
-            }
         }
 
         $imageUrl = !empty($data['clear_image']) ? null : $admin->image;
