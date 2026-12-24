@@ -15,6 +15,34 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_device_visibility_is_saved_as_booleans_and_conflicting_choices_are_rejected(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-visibility@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'landing-visibility']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'landing-visibility-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = [
+            'slug' => 'landing-visibility', 'enabled' => true, 'products' => [['id' => $product->id]], 'theme' => 'blue',
+            'videoShape' => 'wide', 'benefits' => [], 'photos' => [], 'reviewIds' => [], 'quotes' => [], 'faqs' => [],
+            'relatedHideOnDesktop' => '1', 'relatedHideOnMobile' => '0',
+            'sections' => [['type' => 'story', 'enabled' => true, 'hideOnMobile' => '1']],
+        ];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()
+            ->assertJsonPath('relatedHideOnDesktop', true)->assertJsonPath('relatedHideOnMobile', false)
+            ->assertJsonPath('sections.0.hideOnMobile', true)->json('id');
+        $this->getJson('/api/landing-pages/landing-visibility')->assertOk()
+            ->assertJsonPath('sections.0.hideOnMobile', true)->assertJsonPath('relatedHideOnDesktop', true);
+        $invalid = $payload;
+        $invalid['sections'][0]['hideOnDesktop'] = true;
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $invalid)->assertUnprocessable()->assertJsonValidationErrors('sections.0.hideOnDesktop');
+        $invalid = $payload;
+        $invalid['relatedHideOnMobile'] = true;
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $invalid)->assertUnprocessable()->assertJsonValidationErrors('relatedHideOnDesktop');
+        unset($payload['relatedHideOnDesktop'], $payload['relatedHideOnMobile'], $payload['sections'][0]['hideOnMobile']);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()
+            ->assertJsonMissingPath('relatedHideOnDesktop')->assertJsonMissingPath('sections.0.hideOnMobile');
+    }
+
     public function test_video_thumbnail_frames_are_computed_for_all_landing_page_video_locations(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-frames@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

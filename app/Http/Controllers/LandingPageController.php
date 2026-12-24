@@ -107,7 +107,11 @@ class LandingPageController extends Controller
             'showRelated' => ['sometimes', 'boolean'],
             'relatedAt' => ['nullable', 'integer', 'min:0', 'max:20'],
             'relatedTitle' => ['nullable', 'string', 'max:60'],
+            'relatedHideOnDesktop' => ['sometimes', 'boolean'],
+            'relatedHideOnMobile' => ['sometimes', 'boolean'],
             'sections' => ['present', 'array', 'max:20'], 'sections.*.id' => ['sometimes', 'nullable', 'string', 'max:40'], 'sections.*.type' => ['required', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
+            'sections.*.hideOnDesktop' => ['sometimes', 'boolean'],
+            'sections.*.hideOnMobile' => ['sometimes', 'boolean'],
             'sections.*.content' => ['sometimes', 'array'],
             'sections.*.content.benefits' => ['sometimes', 'array', 'max:8'], 'sections.*.content.benefits.*.icon' => ['nullable', 'string', 'max:60'], 'sections.*.content.benefits.*.title' => ['nullable', 'string', 'max:40'], 'sections.*.content.benefits.*.text' => ['nullable', 'string', 'max:140'],
             'sections.*.content.video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'sections.*.content.videoShape' => ['sometimes', 'in:wide,tall'],
@@ -121,6 +125,24 @@ class LandingPageController extends Controller
             'sections.*.content.faqs' => ['sometimes', 'array', 'max:10'], 'sections.*.content.faqs.*.question' => ['required', 'string', 'max:120'], 'sections.*.content.faqs.*.answer' => ['required', 'string', 'max:500'],
         ]);
         $sections = collect($data['sections']);
+        if (! empty($data['relatedHideOnDesktop']) && ! empty($data['relatedHideOnMobile'])) {
+            throw ValidationException::withMessages(['relatedHideOnDesktop' => ['The related products row cannot be hidden on both desktop and mobile.']]);
+        }
+        foreach ($data['sections'] as $index => $section) {
+            if (! empty($section['hideOnDesktop']) && ! empty($section['hideOnMobile'])) {
+                throw ValidationException::withMessages(["sections.{$index}.hideOnDesktop" => ['A section cannot be hidden on both desktop and mobile.']]);
+            }
+            foreach (['hideOnDesktop', 'hideOnMobile'] as $key) {
+                if (array_key_exists($key, $section)) {
+                    $data['sections'][$index][$key] = (bool) $section[$key];
+                }
+            }
+        }
+        foreach (['relatedHideOnDesktop', 'relatedHideOnMobile'] as $key) {
+            if (array_key_exists($key, $data)) {
+                $data[$key] = (bool) $data[$key];
+            }
+        }
         if ($sections->reject(fn ($section) => array_key_exists('content', $section))->duplicates('type')->isNotEmpty() || $sections->where('type', 'order')->count() > 1) {
             throw ValidationException::withMessages(['sections' => ['A repeated block needs its own content, and only one order block is allowed.']]);
         }
