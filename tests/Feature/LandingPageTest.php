@@ -14,6 +14,39 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_story_media_preserves_order_null_empty_and_validates_nested_blocks(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'story-media@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'story-media-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'story-media-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $media = [['kind' => 'video', 'url' => 'https://cdn.example.test/video.mp4'], ['kind' => 'image', 'url' => '/assets/photo.jpg']];
+        $payload = [
+            'slug' => 'story-media', 'enabled' => true, 'products' => [['id' => $product->id]],
+            'theme' => 'blue', 'headline' => 'Polo', 'videoShape' => 'wide', 'benefits' => [], 'photos' => [],
+            'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'storyMedia' => $media,
+            'sections' => [['type' => 'story', 'enabled' => true, 'title' => ''], ['type' => 'story', 'enabled' => true, 'title' => '', 'content' => ['story' => 'Details', 'storyMedia' => []]]],
+        ];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()
+            ->assertJsonPath('storyMedia', $media)->assertJsonPath('sections.1.content.storyMedia', [])->json('id');
+        $this->getJson('/api/landing-pages/story-media')->assertOk()->assertJsonPath('storyMedia', $media)->assertJsonPath('sections.1.content.storyMedia', []);
+        $payload['storyMedia'] = null;
+        $payload['sections'][1]['content']['storyMedia'] = $media;
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()
+            ->assertJsonPath('storyMedia', null)->assertJsonPath('sections.1.content.storyMedia', $media);
+        unset($payload['storyMedia'], $payload['sections'][1]['content']['storyMedia']);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()
+            ->assertJsonMissingPath('storyMedia')->assertJsonMissingPath('sections.1.content.storyMedia');
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'storyMedia' => array_fill(0, 6, $media[0])])
+            ->assertUnprocessable()->assertJsonValidationErrors('storyMedia');
+        $payload['sections'][1]['content']['storyMedia'] = [['kind' => 'image', 'url' => 'javascript:alert(1)']];
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('sections.1.content.storyMedia.0.url');
+        $payload['sections'][1]['content']['storyMedia'] = [['kind' => 'audio', 'url' => 'https://cdn.example.test/a.mp3']];
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('sections.1.content.storyMedia.0.kind');
+    }
+
     public function test_repeated_blocks_keep_their_content_and_enforce_safety_rules(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'blocks@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
