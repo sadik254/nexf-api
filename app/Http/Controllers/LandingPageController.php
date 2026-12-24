@@ -97,8 +97,20 @@ class LandingPageController extends Controller
             'reviewIds' => ['present', 'array', 'max:12'], 'reviewIds.*' => ['integer', 'distinct'],
             'quotes' => ['present', 'array', 'max:8'], 'quotes.*.id' => ['required', 'string', 'max:100'], 'quotes.*.author' => ['required', 'string', 'max:50'], 'quotes.*.body' => ['required', 'string', 'max:400'], 'quotes.*.rating' => ['required', 'integer', 'between:1,5'], 'quotes.*.source' => ['required', Rule::in(['Facebook', 'Messenger', 'WhatsApp', 'Instagram', 'Phone call', 'Shop visit'])],
             'faqs' => ['present', 'array', 'max:10'], 'faqs.*.question' => ['required', 'string', 'max:120'], 'faqs.*.answer' => ['required', 'string', 'max:500'],
-            'sections' => ['present', 'array', 'max:7'], 'sections.*.type' => ['required', 'distinct', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
+            'sections' => ['present', 'array', 'max:20'], 'sections.*.id' => ['sometimes', 'nullable', 'string', 'max:40'], 'sections.*.type' => ['required', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
+            'sections.*.content' => ['sometimes', 'array'],
+            'sections.*.content.benefits' => ['sometimes', 'array', 'max:8'], 'sections.*.content.benefits.*.icon' => ['nullable', 'string', 'max:60'], 'sections.*.content.benefits.*.title' => ['nullable', 'string', 'max:40'], 'sections.*.content.benefits.*.text' => ['nullable', 'string', 'max:140'],
+            'sections.*.content.video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'sections.*.content.videoShape' => ['sometimes', 'in:wide,tall'],
+            'sections.*.content.photos' => ['sometimes', 'array', 'max:12'], 'sections.*.content.photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
+            'sections.*.content.story' => ['nullable', 'string', 'max:100000'],
+            'sections.*.content.reviewIds' => ['sometimes', 'array', 'max:12'], 'sections.*.content.reviewIds.*' => ['integer'],
+            'sections.*.content.quotes' => ['sometimes', 'array', 'max:8'], 'sections.*.content.quotes.*.id' => ['required', 'string', 'max:100'], 'sections.*.content.quotes.*.author' => ['required', 'string', 'max:50'], 'sections.*.content.quotes.*.body' => ['required', 'string', 'max:400'], 'sections.*.content.quotes.*.rating' => ['required', 'integer', 'between:1,5'], 'sections.*.content.quotes.*.source' => ['required', Rule::in(['Facebook', 'Messenger', 'WhatsApp', 'Instagram', 'Phone call', 'Shop visit'])],
+            'sections.*.content.faqs' => ['sometimes', 'array', 'max:10'], 'sections.*.content.faqs.*.question' => ['required', 'string', 'max:120'], 'sections.*.content.faqs.*.answer' => ['required', 'string', 'max:500'],
         ]);
+        $sections = collect($data['sections']);
+        if ($sections->reject(fn ($section) => array_key_exists('content', $section))->duplicates('type')->isNotEmpty() || $sections->where('type', 'order')->count() > 1) {
+            throw ValidationException::withMessages(['sections' => ['A repeated block needs its own content, and only one order block is allowed.']]);
+        }
         $ids = collect($data['products'])->pluck('id')->map(fn ($id) => (int) $id)->all();
         $existing = Product::whereIn('id', $ids)->pluck('id')->map(fn ($id) => (int) $id)->all();
         $data['products'] = array_values(array_filter($data['products'], fn ($item) => in_array((int) $item['id'], $existing, true)));
@@ -111,13 +123,25 @@ class LandingPageController extends Controller
                 throw ValidationException::withMessages(['products' => ['Give each product a different label.']]);
             }
         }
-        $reviewIds = $data['reviewIds'];
+        $reviewIds = $sections->pluck('content.reviewIds')->push($data['reviewIds'])->flatten()->filter(fn ($id) => $id !== null)->map(fn ($id) => (int) $id)->unique()->values()->all();
         if ($reviewIds && Review::whereIn('id', $reviewIds)->whereIn('product_id', $existing)->count() !== count($reviewIds)) {
             throw ValidationException::withMessages(['reviewIds' => ['Choose reviews belonging to the selected products.']]);
         }
         $data['story'] = app(ProductHtmlSanitizer::class)->clean($data['story'] ?? '') ?? '';
         foreach (['choiceTitle', 'eyebrow', 'headline', 'subtitle', 'heroImage', 'cta', 'video'] as $key) {
             $data[$key] = $data[$key] ?? '';
+        }
+        foreach ($data['sections'] as $index => $section) {
+            if (isset($section['content']['story'])) {
+                $data['sections'][$index]['content']['story'] = app(ProductHtmlSanitizer::class)->clean($section['content']['story']) ?? '';
+            }
+            if (isset($section['content']['reviewIds'])) {
+                $ids = $section['content']['reviewIds'];
+                if (count($ids) !== count(array_unique($ids))) {
+                    throw ValidationException::withMessages(["sections.{$index}.content.reviewIds" => ['Each review must be unique within a block.']]);
+                }
+                $data['sections'][$index]['content']['reviewIds'] = array_map('strval', $ids);
+            }
         }
         $data = $this->normalizeText($data);
         $data['reviewIds'] = array_map('strval', $data['reviewIds']);
@@ -143,6 +167,21 @@ class LandingPageController extends Controller
             foreach ($data[$key] ?? [] as $index => $item) {
                 foreach ($fields as $field) {
                     $data[$key][$index][$field] = $item[$field] ?? '';
+                }
+            }
+        }
+        foreach ($data['sections'] ?? [] as $index => $section) {
+            if (! isset($section['content'])) {
+                continue;
+            }
+            foreach (['video', 'story'] as $field) {
+                if (array_key_exists($field, $section['content'])) {
+                    $data['sections'][$index]['content'][$field] = $section['content'][$field] ?? '';
+                }
+            }
+            foreach ($section['content']['benefits'] ?? [] as $at => $item) {
+                foreach (['icon', 'title', 'text'] as $field) {
+                    $data['sections'][$index]['content']['benefits'][$at][$field] = $item[$field] ?? '';
                 }
             }
         }

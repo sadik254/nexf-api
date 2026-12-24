@@ -14,6 +14,39 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_repeated_blocks_keep_their_content_and_enforce_safety_rules(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'blocks@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'blocks-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'blocks-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $section = fn (string $id, string $type, ?array $content = null) => ['id' => $id, 'type' => $type, 'enabled' => true, 'title' => ''] + ($content === null ? [] : ['content' => $content]);
+        $payload = [
+            'slug' => 'campaign-blocks', 'enabled' => true, 'products' => [['id' => $product->id, 'label' => '']],
+            'theme' => 'blue', 'headline' => 'Polo', 'videoShape' => 'wide', 'video' => 'https://cdn.example.test/one.mp4',
+            'benefits' => [], 'photos' => [], 'reviewIds' => [], 'quotes' => [], 'faqs' => [],
+            'sections' => [
+                $section('video', 'video'),
+                $section('video-2', 'video', ['video' => 'https://cdn.example.test/two.mp4', 'videoShape' => 'tall']),
+                $section('story-2', 'story', ['story' => '<p>Fine</p><script>alert(1)</script>']),
+                $section('benefits-2', 'benefits', ['benefits' => [['icon' => 'Truck', 'title' => 'Fast', 'text' => '']]]),
+                $section('order', 'order'),
+            ],
+        ];
+        $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()
+            ->assertJsonPath('sections.1.id', 'video-2')->assertJsonPath('sections.1.content.videoShape', 'tall')
+            ->assertJsonPath('sections.2.content.story', '<p>Fine</p>')->assertJsonPath('sections.3.content.benefits.0.text', '')
+            ->assertJsonMissingPath('sections.0.content');
+        $this->getJson('/api/landing-pages/campaign-blocks')->assertOk()->assertJsonPath('sections.1.content.video', 'https://cdn.example.test/two.mp4');
+
+        $refused = fn (array $sections) => $this->withToken($token)->postJson('/api/admin/landing-pages', [...$payload, 'slug' => 'campaign-refused', 'sections' => $sections])->assertUnprocessable();
+        $refused([$section('video', 'video'), $section('video-2', 'video')])->assertJsonValidationErrors('sections');
+        $refused([$section('order', 'order'), $section('order-2', 'order', [])])->assertJsonValidationErrors('sections');
+        $refused([$section('reviews-2', 'reviews', ['reviewIds' => [99999999]])])->assertJsonValidationErrors('reviewIds');
+        $refused([$section('video-2', 'video', ['video' => 'javascript:alert(1)'])])->assertJsonValidationErrors('sections.0.content.video');
+        $refused([$section('reviews-2', 'reviews', ['reviewIds' => [42, 42]])])->assertUnprocessable();
+    }
+
     public function test_admin_can_manage_a_campaign_and_public_reads_current_product_slug(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'landing@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
