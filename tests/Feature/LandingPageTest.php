@@ -14,6 +14,28 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_related_products_settings_preserve_zero_null_and_legacy_defaults(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'related@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'related-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'related-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = [
+            'slug' => 'related-campaign', 'enabled' => true, 'products' => [['id' => $product->id]],
+            'theme' => 'blue', 'headline' => 'Polo', 'videoShape' => 'wide', 'benefits' => [], 'photos' => [],
+            'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => [],
+        ];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()
+            ->assertJsonMissingPath('showRelated')->json('id');
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'showRelated' => '1', 'relatedAt' => '0', 'relatedTitle' => 'More choices'])
+            ->assertOk()->assertJsonPath('showRelated', true)->assertJsonPath('relatedAt', 0)->assertJsonPath('relatedTitle', 'More choices');
+        $this->getJson('/api/landing-pages/related-campaign')->assertOk()->assertJsonPath('showRelated', true)->assertJsonPath('relatedAt', 0);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'showRelated' => false, 'relatedAt' => null, 'relatedTitle' => ''])
+            ->assertOk()->assertJsonPath('showRelated', false)->assertJsonPath('relatedAt', null);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'relatedAt' => 21])
+            ->assertUnprocessable()->assertJsonValidationErrors('relatedAt');
+    }
+
     public function test_story_media_preserves_order_null_empty_and_validates_nested_blocks(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'story-media@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

@@ -100,6 +100,9 @@ class LandingPageController extends Controller
             'reviewIds' => ['present', 'array', 'max:12'], 'reviewIds.*' => ['integer', 'distinct'],
             'quotes' => ['present', 'array', 'max:8'], 'quotes.*.id' => ['required', 'string', 'max:100'], 'quotes.*.author' => ['required', 'string', 'max:50'], 'quotes.*.body' => ['required', 'string', 'max:400'], 'quotes.*.rating' => ['required', 'integer', 'between:1,5'], 'quotes.*.source' => ['required', Rule::in(['Facebook', 'Messenger', 'WhatsApp', 'Instagram', 'Phone call', 'Shop visit'])],
             'faqs' => ['present', 'array', 'max:10'], 'faqs.*.question' => ['required', 'string', 'max:120'], 'faqs.*.answer' => ['required', 'string', 'max:500'],
+            'showRelated' => ['sometimes', 'boolean'],
+            'relatedAt' => ['nullable', 'integer', 'min:0', 'max:20'],
+            'relatedTitle' => ['nullable', 'string', 'max:60'],
             'sections' => ['present', 'array', 'max:20'], 'sections.*.id' => ['sometimes', 'nullable', 'string', 'max:40'], 'sections.*.type' => ['required', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
             'sections.*.content' => ['sometimes', 'array'],
             'sections.*.content.benefits' => ['sometimes', 'array', 'max:8'], 'sections.*.content.benefits.*.icon' => ['nullable', 'string', 'max:60'], 'sections.*.content.benefits.*.title' => ['nullable', 'string', 'max:40'], 'sections.*.content.benefits.*.text' => ['nullable', 'string', 'max:140'],
@@ -150,6 +153,12 @@ class LandingPageController extends Controller
             }
         }
         $data = $this->normalizeText($data);
+        if (array_key_exists('showRelated', $data)) {
+            $data['showRelated'] = (bool) $data['showRelated'];
+        }
+        if (array_key_exists('relatedAt', $data) && $data['relatedAt'] !== null) {
+            $data['relatedAt'] = (int) $data['relatedAt'];
+        }
         $data['reviewIds'] = array_map('strval', $data['reviewIds']);
 
         return $data;
