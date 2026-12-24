@@ -13,6 +13,6 @@ class HomepageBanner extends Model
     {
         return $this->attributes['image'] ?? null;
     }
-    protected $fillable = ['placement', 'image', 'href', 'title', 'emphasis', 'subtitle', 'eyebrow', 'text_alignment', 'cta', 'theme', 'is_active', 'sort_order'];
-    protected function casts(): array { return ['is_active' => 'boolean', 'sort_order' => 'integer']; }
+    protected $fillable = ['banner_set_id', 'placement', 'image', 'wide_image', 'href', 'title', 'emphasis', 'subtitle', 'eyebrow', 'eyebrow_pill', 'text_alignment', 'line_alignment', 'text_sizes', 'text_styles', 'text_offsets', 'custom_text', 'cta', 'theme', 'is_active', 'sort_order'];
+    protected function casts(): array { return ['banner_set_id' => 'integer', 'is_active' => 'boolean', 'eyebrow_pill' => 'boolean', 'text_sizes' => 'array', 'text_styles' => 'array', 'text_offsets' => 'array', 'custom_text' => 'array', 'sort_order' => 'integer']; }
 }

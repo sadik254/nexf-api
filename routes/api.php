@@ -18,6 +18,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeliveryGroupController;
 use App\Http\Controllers\FraudGuardController;
 use App\Http\Controllers\HomepageBannerController;
+use App\Http\Controllers\HomepageBannerSetController;
 use App\Http\Controllers\HomepageCategoryCardController;
 use App\Http\Controllers\HomepageClientController;
 use App\Http\Controllers\HomepageLayoutController;
@@ -472,6 +473,10 @@ Route::prefix('admin')->middleware('sanctum.type:admin')->group(function () {
     Route::post('/homepage/preview-products', [StoreProductController::class, 'previewHomepageProducts'])->middleware('perm:storefront.edit');
     Route::get('/site-info', [SiteInfoController::class, 'show'])->middleware('perm:site_info.edit');
     Route::post('/site-info', [SiteInfoController::class, 'update'])->middleware('perm:site_info.edit');
+    Route::get('/homepage/banner-sets', [HomepageBannerSetController::class, 'index'])->middleware('perm:storefront.edit');
+    Route::post('/homepage/banner-sets', [HomepageBannerSetController::class, 'store'])->middleware('perm:storefront.edit');
+    Route::post('/homepage/banner-sets/{bannerSet}', [HomepageBannerSetController::class, 'update'])->middleware('perm:storefront.edit');
+    Route::post('/homepage/banner-sets/{bannerSet}/delete', [HomepageBannerSetController::class, 'destroy'])->middleware('perm:storefront.edit');
     Route::post('/homepage/banners', [HomepageBannerController::class, 'store'])->middleware('perm:storefront.edit');
     Route::post('/homepage/banners/reorder', [HomepageBannerController::class, 'reorder'])->middleware('perm:storefront.edit');
     Route::post('/homepage/banners/{homepageBanner}', [HomepageBannerController::class, 'update'])->middleware('perm:storefront.edit');

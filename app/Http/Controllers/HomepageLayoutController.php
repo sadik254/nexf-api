@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Admin;
+use App\Models\HomepageBannerSet;
 use App\Models\HomepageOfferSet;
 use App\Models\ProductCategory;
 use App\Models\ProductCollection;
@@ -28,7 +29,7 @@ class HomepageLayoutController extends Controller
             return $section;
         })->values();
 
-        return response()->json($sections);
+        return response()->json(HomepageBannerSet::resolve($sections));
     }
 
     public function update(Request $request): JsonResponse
@@ -45,6 +46,7 @@ class HomepageLayoutController extends Controller
             'sections.*.title' => ['sometimes', 'nullable', 'string', 'max:120'],
             'sections.*.subtitle' => ['sometimes', 'nullable', 'string', 'max:300'],
             'sections.*.clientsLayout' => ['sometimes', Rule::in(['grid', 'marquee'])],
+            'sections.*.banner_set_id' => ['sometimes', 'nullable', 'integer', 'exists:homepage_banner_sets,id'],
             'sections.*.collection_id' => ['sometimes', 'nullable', 'integer', 'exists:product_collections,id'],
             'sections.*.topSource' => ['sometimes', 'in:auto,picked'],
             'sections.*.newSource' => ['sometimes', 'in:auto,picked'],
@@ -75,7 +77,13 @@ class HomepageLayoutController extends Controller
             'sections.*.reviewIds.*' => ['integer', 'exists:reviews,id'],
             'sections.*.offer_set_id' => ['sometimes', 'nullable', 'integer', 'exists:homepage_offer_sets,id'],
         ]);
+        $shownSets = HomepageBannerSet::usedIds();
         foreach ($data['sections'] as $index => $section) {
+            // Only a newly picked set is checked, so an unrelated layout save never fails on it.
+            if ($section['type'] === 'hero' && ! empty($section['banner_set_id']) && ! in_array((int) $section['banner_set_id'], $shownSets, true)
+                && ($missing = HomepageBannerSet::find($section['banner_set_id'])->missing())) {
+                throw ValidationException::withMessages(["sections.{$index}.banner_set_id" => "This banner set needs {$missing} first."]);
+            }
             if (! empty($section['hideOnDesktop']) && ! empty($section['hideOnMobile'])) {
                 throw ValidationException::withMessages(["sections.{$index}.hideOnDesktop" => 'A section cannot be hidden on both desktop and mobile. Turn the section off instead.']);
             }

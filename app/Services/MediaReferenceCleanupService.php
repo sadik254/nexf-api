@@ -84,6 +84,7 @@ class MediaReferenceCleanupService
             ['products', 'thumbnail'],
             ['product_variations', 'image_url'],
             ['homepage_banners', 'image'],
+            ['homepage_banners', 'wide_image'],
             ['homepage_offer_blocks', 'image'],
             ['homepage_offer_blocks', 'mobile_image'],
             ['homepage_category_cards', 'image'],
