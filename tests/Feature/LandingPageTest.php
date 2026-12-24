@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\AuditLog;
 use App\Models\LandingPage;
 use App\Models\MediaAsset;
 use App\Models\Product;
@@ -14,6 +15,25 @@ use Tests\TestCase;
 class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_activity_names_changed_page_fields_and_summarizes_lists(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-audit@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'landing-audit-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'landing-audit-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = ['slug' => 'landing-audit', 'enabled' => true, 'headline' => 'Original', 'products' => [['id' => $product->id]], 'theme' => 'blue', 'videoShape' => 'wide', 'benefits' => [], 'photos' => ['https://example.test/a.jpg'], 'reviewIds' => [], 'quotes' => [], 'faqs' => [['question' => 'One?', 'answer' => 'Yes']], 'sections' => []];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->json('id');
+        $updated = [...$payload, 'theme' => 'red', 'headline' => 'Updated', 'story' => str_repeat('a', 220), 'photos' => ['https://example.test/b.jpg'], 'faqs' => [['question' => 'One?', 'answer' => 'Yes'], ['question' => 'Two?', 'answer' => 'No']]];
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $updated)->assertOk();
+        $changes = collect(AuditLog::where('subject_type', 'landing_page')->where('subject_id', $id)->latest('id')->firstOrFail()->changes);
+        $this->assertContains(['label' => 'Theme', 'from' => 'blue', 'to' => 'red'], $changes->all());
+        $this->assertContains(['label' => 'Photos', 'from' => '1 item', 'to' => 'Changed'], $changes->all());
+        $this->assertContains(['label' => 'Questions', 'from' => '1 item', 'to' => '2 items'], $changes->all());
+        $this->assertSame(200, mb_strlen($changes->firstWhere('label', 'Story')['to']));
+        $this->assertSame(1, $changes->where('label', 'Headline')->count());
+        $this->assertFalse($changes->contains(fn ($row) => in_array($row['label'], ['Payload', 'Order'], true)));
+    }
 
     public function test_eyebrow_icon_is_saved_and_defaults_to_empty(): void
     {
