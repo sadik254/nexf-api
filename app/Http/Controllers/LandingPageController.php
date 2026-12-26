@@ -87,7 +87,7 @@ class LandingPageController extends Controller
         $data = $request->validate([
             'slug' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/', Rule::notIn(self::RESERVED), Rule::unique('landing_pages', 'slug')->ignore($page?->id)],
             'enabled' => ['required', 'boolean'],
-            'products' => ['required', 'array', 'min:1', 'max:12'],
+            'products' => ['required', 'array', 'min:1'],
             'products.*.id' => ['required', 'integer', 'distinct'],
             'products.*.label' => ['nullable', 'string', 'max:24'],
             'choiceTitle' => ['nullable', 'string', 'max:20'],
@@ -97,8 +97,9 @@ class LandingPageController extends Controller
             'heroImage' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'cta' => ['nullable', 'string', 'max:24'],
             'benefits' => ['present', 'array', 'max:8'], 'benefits.*.icon' => ['nullable', 'string', 'max:60'], 'benefits.*.title' => ['nullable', 'string', 'max:40'], 'benefits.*.text' => ['nullable', 'string', 'max:140'],
             'video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'videoShape' => ['required', 'in:wide,tall'],
-            'photos' => ['present', 'array', 'max:12'], 'photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
+            'photos' => ['present', 'array'], 'photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
             'story' => ['nullable', 'string', 'max:100000'],
+            'storyLayout' => ['sometimes', 'nullable', 'string', 'max:40'],
             'storyMedia' => ['nullable', 'array', 'max:5'],
             'storyMedia.*.kind' => ['required', 'in:image,video'],
             'storyMedia.*.url' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
@@ -106,19 +107,22 @@ class LandingPageController extends Controller
             'quotes' => ['present', 'array', 'max:8'], 'quotes.*.id' => ['required', 'string', 'max:100'], 'quotes.*.author' => ['required', 'string', 'max:50'], 'quotes.*.body' => ['required', 'string', 'max:400'], 'quotes.*.rating' => ['required', 'integer', 'between:1,5'], 'quotes.*.source' => ['required', Rule::in(['Facebook', 'Messenger', 'WhatsApp', 'Instagram', 'Phone call', 'Shop visit'])],
             'faqs' => ['present', 'array', 'max:10'], 'faqs.*.question' => ['required', 'string', 'max:120'], 'faqs.*.answer' => ['required', 'string', 'max:500'],
             'showRelated' => ['sometimes', 'boolean'],
+            'hideStats' => ['sometimes', 'boolean'],
             'relatedAt' => ['nullable', 'integer', 'min:0', 'max:20'],
             'relatedTitle' => ['nullable', 'string', 'max:60'],
             'relatedHideOnDesktop' => ['sometimes', 'boolean'],
             'relatedHideOnMobile' => ['sometimes', 'boolean'],
-            'sections' => ['present', 'array', 'max:20'], 'sections.*.id' => ['sometimes', 'nullable', 'string', 'max:40'], 'sections.*.type' => ['required', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
+            'sections' => ['present', 'array', 'max:20'], 'sections.*.id' => ['sometimes', 'nullable', 'string', 'max:40'], 'sections.*.type' => ['required', Rule::in(['benefits', 'video', 'photos', 'story', 'reviews', 'faq', 'order', 'text', 'features', 'gallery'])], 'sections.*.enabled' => ['required', 'boolean'], 'sections.*.title' => ['nullable', 'string', 'max:60'],
             'sections.*.hideOnDesktop' => ['sometimes', 'boolean'],
             'sections.*.hideOnMobile' => ['sometimes', 'boolean'],
             'sections.*.content' => ['sometimes', 'array'],
-            'sections.*.content.benefits' => ['sometimes', 'array', 'max:8'], 'sections.*.content.benefits.*.icon' => ['nullable', 'string', 'max:60'], 'sections.*.content.benefits.*.title' => ['nullable', 'string', 'max:40'], 'sections.*.content.benefits.*.text' => ['nullable', 'string', 'max:140'],
+            'sections.*.content.benefits' => ['sometimes', 'array'], 'sections.*.content.benefits.*.icon' => ['nullable', 'string', 'max:60'], 'sections.*.content.benefits.*.title' => ['nullable', 'string', 'max:40'], 'sections.*.content.benefits.*.text' => ['nullable', 'string', 'max:140'],
+            'sections.*.content.featureColumns' => ['sometimes', 'integer', 'between:1,3'],
             'sections.*.content.video' => ['nullable', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'], 'sections.*.content.videoShape' => ['sometimes', 'in:wide,tall'],
-            'sections.*.content.photos' => ['sometimes', 'array', 'max:12'], 'sections.*.content.photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
+            'sections.*.content.photos' => ['sometimes', 'array'], 'sections.*.content.photos.*' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
             'sections.*.content.story' => ['nullable', 'string', 'max:100000'],
-            'sections.*.content.storyMedia' => ['nullable', 'array', 'max:5'],
+            'sections.*.content.storyLayout' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'sections.*.content.storyMedia' => ['nullable', 'array'],
             'sections.*.content.storyMedia.*.kind' => ['required', 'in:image,video'],
             'sections.*.content.storyMedia.*.url' => ['required', 'string', 'max:2048', 'regex:~^(https://|/(?!/))~i'],
             'sections.*.content.reviewIds' => ['sometimes', 'array', 'max:12'], 'sections.*.content.reviewIds.*' => ['integer'],
@@ -130,6 +134,16 @@ class LandingPageController extends Controller
             throw ValidationException::withMessages(['relatedHideOnDesktop' => ['The related products row cannot be hidden on both desktop and mobile.']]);
         }
         foreach ($data['sections'] as $index => $section) {
+            if (in_array($section['type'], ['text', 'features', 'gallery'], true) && ! array_key_exists('content', $section)) {
+                throw ValidationException::withMessages(["sections.{$index}.content" => ['This block requires its own content.']]);
+            }
+            if ($section['type'] !== 'features' && count($section['content']['benefits'] ?? []) > 8) {
+                throw ValidationException::withMessages(["sections.{$index}.content.benefits" => ['This block may have at most 8 benefits.']]);
+            }
+            if ($section['type'] !== 'gallery' && count($section['content']['storyMedia'] ?? []) > 5) {
+                throw ValidationException::withMessages(["sections.{$index}.content.storyMedia" => ['This block may have at most 5 media items.']]);
+            }
+            if ($section['type'] === 'features') $data['sections'][$index]['content']['featureColumns'] = (int) ($section['content']['featureColumns'] ?? 1);
             if (! empty($section['hideOnDesktop']) && ! empty($section['hideOnMobile'])) {
                 throw ValidationException::withMessages(["sections.{$index}.hideOnDesktop" => ['A section cannot be hidden on both desktop and mobile.']]);
             }
@@ -168,6 +182,21 @@ class LandingPageController extends Controller
             $data[$key] = $data[$key] ?? '';
         }
         foreach ($data['sections'] as $index => $section) {
+            if (in_array($section['type'] ?? null, ['story', 'gallery'], true) && isset($section['content']) && ! array_key_exists('storyLayout', $section['content'])) {
+                $oldSections = collect($page?->payload['sections'] ?? [])->filter(fn ($old) => ($old['type'] ?? null) === $section['type'] && isset($old['content']));
+                if (! empty($section['id'])) {
+                    $oldSections = $oldSections->filter(fn ($old) => ($old['id'] ?? null) === $section['id']);
+                } else {
+                    $oldSections = $oldSections->filter(fn ($old) => empty($old['id']));
+                    $newWithoutIds = collect($data['sections'])->filter(fn ($item) => ($item['type'] ?? null) === $section['type'] && isset($item['content']) && empty($item['id']));
+                    if ($newWithoutIds->count() !== 1 && $oldSections->contains(fn ($old) => array_key_exists('storyLayout', $old['content']))) {
+                        throw ValidationException::withMessages(['sections' => ['Include a block ID or its description layout when saving multiple description blocks.']]);
+                    }
+                }
+                if ($oldSections->count() === 1 && array_key_exists('storyLayout', $oldSections->first()['content'])) {
+                    $data['sections'][$index]['content']['storyLayout'] = $oldSections->first()['content']['storyLayout'];
+                }
+            }
             if (isset($section['content']['story'])) {
                 $data['sections'][$index]['content']['story'] = app(ProductHtmlSanitizer::class)->clean($section['content']['story']) ?? '';
             }
@@ -180,6 +209,10 @@ class LandingPageController extends Controller
             }
         }
         $data = $this->normalizeText($data);
+        if (! array_key_exists('storyLayout', $data)) $data['storyLayout'] = $page?->payload['storyLayout'] ?? '';
+        $data['hideStats'] = array_key_exists('hideStats', $data)
+            ? (bool) $data['hideStats']
+            : (bool) ($page?->payload['hideStats'] ?? false);
         if (array_key_exists('showRelated', $data)) {
             $data['showRelated'] = (bool) $data['showRelated'];
         }
@@ -194,6 +227,8 @@ class LandingPageController extends Controller
     private function shape(LandingPage $page, ?array $thumbnails = null): array
     {
         $data = $this->normalizeText($page->payload);
+        $data['storyLayout'] = $data['storyLayout'] ?? '';
+        $data['hideStats'] = (bool) ($data['hideStats'] ?? false);
         $products = Product::whereIn('id', collect($data['products'] ?? [])->pluck('id'))->get(['id', 'slug'])->keyBy('id');
         $data['products'] = collect($data['products'] ?? [])->filter(fn ($item) => $products->has($item['id']))->map(fn ($item) => ['id' => (string) $item['id'], 'slug' => $products[$item['id']]->slug, 'label' => $item['label'] ?? ''])->values()->all();
 
@@ -233,6 +268,7 @@ class LandingPageController extends Controller
             if (! isset($section['content'])) {
                 continue;
             }
+            if (($section['type'] ?? null) === 'features') $data['sections'][$index]['content']['featureColumns'] = (int) ($section['content']['featureColumns'] ?? 1);
             foreach (['video', 'story'] as $field) {
                 if (array_key_exists($field, $section['content'])) {
                     $data['sections'][$index]['content'][$field] = $section['content'][$field] ?? '';

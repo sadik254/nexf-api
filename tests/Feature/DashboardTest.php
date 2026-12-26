@@ -47,6 +47,31 @@ class DashboardTest extends TestCase
         $sellerToken = $seller->createToken('test', ['seller'])->plainTextToken;
         $sellerResponse = $this->withToken($sellerToken)->getJson('/api/seller/dashboard')->assertOk();
         $this->assertSame([['division' => 'Chattogram', 'orders' => 1, 'revenue' => 50]], $sellerResponse->json('sales_by_division'));
+        $this->assertSame([['district' => 'Chattogram', 'division' => 'Chattogram', 'orders' => 1, 'revenue' => 50]], $sellerResponse->json('sales_by_district'));
+        foreach (['/api/admin/dashboard', '/api/admin/dashboard?store=house', '/api/admin/dashboard?seller_id='.$seller->id] as $url) {
+            $response = $this->withToken($adminToken)->getJson($url)->assertOk();
+            $this->assertEquals(collect($response->json('sales_by_division'))->sum('revenue'), collect($response->json('sales_by_district'))->sum('revenue'));
+            $this->assertEquals(collect($response->json('sales_by_division'))->sum('orders'), collect($response->json('sales_by_district'))->sum('orders'));
+        }
+        $this->withToken($adminToken)->getJson('/api/admin/dashboard?from=2000-01-01&to=2000-01-31')
+            ->assertOk()->assertJsonPath('sales_by_district', []);
+    }
+
+    public function test_sales_by_district_combines_old_spellings_and_unknowns(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'districts@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $names = ['Barisal', 'BARISHAL', 'Bogra', 'Chittagong', 'Comilla', 'Coxs Bazar', 'Jessore', 'Jhalokati', 'Jhalokathi', null, 'Unknown'];
+        foreach ($names as $i => $district) {
+            Order::create(['order_number' => 'DIST-'.$i, 'status' => 'confirmed', 'payment_status' => 'paid', 'subtotal' => 10, 'total' => 10, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Address', 'shipping_district' => $district]);
+        }
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $response = $this->withToken($token)->getJson('/api/admin/dashboard')->assertOk();
+        $districts = collect($response->json('sales_by_district'))->keyBy('district');
+        $this->assertEquals(['district' => 'Barishal', 'division' => 'Barishal', 'orders' => 2, 'revenue' => 20], $districts['Barishal']);
+        $this->assertEquals(['district' => 'Jhalokathi', 'division' => 'Barishal', 'orders' => 2, 'revenue' => 20], $districts['Jhalokathi']);
+        $this->assertEquals(['district' => 'Other', 'division' => 'Other', 'orders' => 2, 'revenue' => 20], $districts['Other']);
+        foreach (['Bogura', 'Chattogram', 'Cumilla', "Cox's Bazar", 'Jashore'] as $name) $this->assertTrue($districts->has($name));
+        $this->assertEquals(4, collect($response->json('sales_by_division'))->firstWhere('division', 'Barishal')['orders']);
     }
 
     public function test_admin_and_seller_dashboards_return_correct_scoped_aggregates(): void

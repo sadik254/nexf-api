@@ -27,11 +27,13 @@ class AuditLogService {
  {
   $before=$this->decodeStructured($from);$after=$this->decodeStructured($to);
   $before=is_array($before)?$before:[];$after=is_array($after)?$after:[];
-  $labels=['faqs'=>'Questions','reviewIds'=>'Reviews','storyMedia'=>'Description media','choiceTitle'=>'Choice title','eyebrowIcon'=>'Heading icon','heroImage'=>'Hero image'];
+  $labels=['faqs'=>'Questions','reviewIds'=>'Reviews','storyMedia'=>'Description media','storyLayout'=>'Description layout','choiceTitle'=>'Choice title','eyebrowIcon'=>'Heading icon','heroImage'=>'Hero image','hideStats'=>'Hide stats'];
   $out=[];
+  $oldSections=collect($before['sections']??[])->filter(fn($s)=>isset($s['id'])&&($s['type']??null)==='story')->keyBy('id');
+  foreach($after['sections']??[] as $section){$id=$section['id']??null;if(!$id||($section['type']??null)!=='story'||!$oldSections->has($id))continue;$old=$oldSections[$id]['content']['storyLayout']??'';$new=$section['content']['storyLayout']??'';if($old!==$new)$out[]=['label'=>'Description layout','from'=>$this->short($old),'to'=>$this->short($new)];}
   foreach(array_unique([...array_keys($before),...array_keys($after)]) as $key){
    if(in_array($key,['slug','enabled','headline'],true))continue;
-   $old=$before[$key]??null;$new=$after[$key]??null;
+   $old=$before[$key]??($key==='hideStats'?false:null);$new=$after[$key]??($key==='hideStats'?false:null);
    if($old===$new)continue;
    $label=$labels[$key]??Str::headline($key);
    if(is_array($old)||is_array($new)){

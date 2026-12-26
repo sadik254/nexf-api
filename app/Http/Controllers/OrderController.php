@@ -34,6 +34,7 @@ use App\Services\TurnstileService;
 use App\Services\WalletBalanceService;
 use App\Services\WalletLedgerService;
 use App\Services\WalletRewardService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -230,7 +231,7 @@ class OrderController extends Controller
             $query->where('created_by_admin_id', $request->user()->id);
         }
 
-        return response()->json($this->paginateOrderList($query, $request));
+        return response()->json($this->paginateOrderList($query, $request, filterPlacedDates: true));
     }
 
     public function showAdmin(Request $request, Order $order): JsonResponse
@@ -250,7 +251,7 @@ class OrderController extends Controller
         }
         abort_if($request->user()->isModerator(), 404);
 
-        return response()->json($this->paginateOrderList(Order::whereHas('items', fn ($q) => $q->where('seller_id', $seller->id))->with(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id)])->latest(), $request, $seller->id));
+        return response()->json($this->paginateOrderList(Order::whereHas('items', fn ($q) => $q->where('seller_id', $seller->id))->with(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id)])->latest(), $request, $seller->id, true));
     }
 
     public function showSellerOrderForSuperAdmin(Request $request, Seller $seller, Order $order): JsonResponse
@@ -300,7 +301,7 @@ class OrderController extends Controller
                     'storeGroups' => $this->sellerGroups($seller->id),
                     'shippingMethod',
                 ])
-                ->latest(), $request, $seller->id
+                ->latest(), $request, $seller->id, true
         ));
     }
 
@@ -2365,9 +2366,9 @@ class OrderController extends Controller
         return $prefix.'-'.str_pad((string) $number, 5, '0', STR_PAD_LEFT);
     }
 
-    private function paginateOrderList($query, Request $request, ?int $sellerId = null): array
+    private function paginateOrderList($query, Request $request, ?int $sellerId = null, bool $filterPlacedDates = false): array
     {
-        $filters = $request->validate([
+        $rules = [
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'status' => ['sometimes', 'in:pending,confirmed,packed,shipped,delivered,completed,cancelled,return_pending'],
@@ -2375,7 +2376,30 @@ class OrderController extends Controller
             'guest' => ['sometimes', 'boolean'],
             'exchange' => ['sometimes', 'boolean'],
             'search' => ['sometimes', 'string', 'max:100'],
-        ]);
+        ];
+        if ($filterPlacedDates) {
+            $rules['from'] = ['sometimes', 'date_format:Y-m-d'];
+            $rules['to'] = ['sometimes', 'date_format:Y-m-d'];
+            if ($request->has('from')) $rules['to'][] = 'after_or_equal:from';
+        }
+        $filters = $request->validate($rules);
+        if ($filterPlacedDates && (isset($filters['from']) || isset($filters['to']))) {
+            $from = isset($filters['from']) ? CarbonImmutable::createFromFormat('!Y-m-d', $filters['from'], 'Asia/Dhaka')->utc() : null;
+            $to = isset($filters['to']) ? CarbonImmutable::createFromFormat('!Y-m-d', $filters['to'], 'Asia/Dhaka')->addDay()->utc() : null;
+            $query->where(function ($orders) use ($from, $to) {
+                $bounds = function ($dates, string $column) use ($from, $to) {
+                    if ($from) $dates->where($column, '>=', $from);
+                    if ($to) $dates->where($column, '<', $to);
+                };
+                $orders->where(function ($placed) use ($bounds) {
+                    $placed->whereNotNull('orders.placed_at');
+                    $bounds($placed, 'orders.placed_at');
+                })->orWhere(function ($legacy) use ($bounds) {
+                    $legacy->whereNull('orders.placed_at');
+                    $bounds($legacy, 'orders.created_at');
+                });
+            });
+        }
         if (isset($filters['payment_status'])) {
             $query->where('payment_status', $filters['payment_status']);
         }

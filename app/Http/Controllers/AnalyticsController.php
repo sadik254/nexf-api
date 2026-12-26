@@ -43,9 +43,9 @@ class AnalyticsController extends Controller
 
     private function summary(array $data, ?int $sellerId, bool $house): array
     {
-        $from = isset($data['from']) ? CarbonImmutable::parse($data['from'])->startOfDay() : CarbonImmutable::now()->subDays(29)->startOfDay();
-        $to = isset($data['to']) ? CarbonImmutable::parse($data['to'])->endOfDay() : CarbonImmutable::now()->endOfDay();
-        $rows = $this->scopedEvents($sellerId, $house)->whereBetween('created_at', [$from, $to])->get();
+        $from = isset($data['from']) ? CarbonImmutable::parse($data['from'], 'Asia/Dhaka')->startOfDay() : CarbonImmutable::now('Asia/Dhaka')->subDays(29)->startOfDay();
+        $to = isset($data['to']) ? CarbonImmutable::parse($data['to'], 'Asia/Dhaka')->endOfDay() : CarbonImmutable::now('Asia/Dhaka')->endOfDay();
+        $rows = $this->scopedEvents($sellerId, $house)->whereBetween('created_at', [$from->utc(), $to->utc()])->get();
         $sessions = $rows->pluck('session_id')->unique()->count();
         $orders = $rows->where('event', 'order_completed')->pluck('session_id')->unique()->count();
         $funnel = collect(['page_view' => 'Sessions', 'product_view' => 'Product views', 'add_to_cart' => 'Added to cart', 'checkout_started' => 'Checkout', 'order_completed' => 'Orders'])->map(fn ($label, $event) => ['label' => $label, 'value' => $event === 'page_view' ? $sessions : $rows->where('event', $event)->pluck('session_id')->unique()->count()])->values();
@@ -81,8 +81,8 @@ class AnalyticsController extends Controller
     /** Daily traffic lines, including visitors who had already visited before this selected range. */
     private function trends(?int $sellerId, bool $house, CarbonImmutable $from, CarbonImmutable $to, \Illuminate\Support\Collection $rows): array
     {
-        $daily = $rows->groupBy(fn (AnalyticsEvent $event) => $event->created_at->toDateString());
-        $prior = $this->scopedEvents($sellerId, $house)->where('created_at', '<', $from)
+        $daily = $rows->groupBy(fn (AnalyticsEvent $event) => $event->created_at->copy()->timezone('Asia/Dhaka')->toDateString());
+        $prior = $this->scopedEvents($sellerId, $house)->where('created_at', '<', $from->utc())
             ->whereNotNull('visitor_id')->get(['visitor_id', 'session_id']);
         $sessionsByVisitor = [];
         foreach ($prior as $event) $sessionsByVisitor[$event->visitor_id][$event->session_id] = true;

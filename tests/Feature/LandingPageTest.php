@@ -16,6 +16,77 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_text_features_and_gallery_blocks_allow_extended_content_with_type_specific_limits(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'blocks@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'blocks-clothes']);
+        $products = [];
+        for ($i = 0; $i < 13; $i++) {
+            $product = Product::create(['category_id' => $category->id, 'name' => "Product {$i}", 'slug' => "blocks-product-{$i}", 'product_type' => 'simple', 'status' => 'active']);
+            $products[] = ['id' => $product->id, 'label' => "Option {$i}"];
+        }
+        $benefits = array_fill(0, 9, ['icon' => 'Check', 'title' => '', 'text' => 'Cotton']);
+        $media = array_fill(0, 6, ['kind' => 'image', 'url' => 'https://example.test/photo.jpg']);
+        $payload = ['slug' => 'new-blocks', 'enabled' => true, 'products' => $products, 'theme' => 'blue', 'videoShape' => 'wide', 'benefits' => [], 'photos' => array_fill(0, 13, 'https://example.test/photo.jpg'), 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => [
+            ['id' => 'text', 'type' => 'text', 'enabled' => true, 'content' => ['story' => '<p>Details</p><script>alert(1)</script>']],
+            ['id' => 'features', 'type' => 'features', 'enabled' => true, 'content' => ['benefits' => $benefits]],
+            ['id' => 'gallery', 'type' => 'gallery', 'enabled' => true, 'content' => ['storyMedia' => $media, 'storyLayout' => '3-wide-tall', 'photos' => array_fill(0, 13, 'https://example.test/photo.jpg')]],
+            ['id' => 'features-2', 'type' => 'features', 'enabled' => true, 'content' => ['featureColumns' => '3', 'benefits' => []]],
+        ]];
+        $response = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->assertJsonCount(13, 'products')->assertJsonCount(13, 'photos')->assertJsonPath('sections.1.content.featureColumns', 1)->assertJsonPath('sections.3.content.featureColumns', 3)->assertJsonPath('sections.2.content.storyLayout', '3-wide-tall');
+        $this->assertStringNotContainsString('<script', $response->json('sections.0.content.story'));
+        $this->getJson('/api/landing-pages/new-blocks')->assertOk()->assertJsonCount(9, 'sections.1.content.benefits')->assertJsonCount(6, 'sections.2.content.storyMedia');
+        $invalid = $payload; $invalid['sections'][1]['type'] = 'benefits';
+        $this->withToken($token)->postJson('/api/admin/landing-pages', [...$invalid, 'slug' => 'old-benefits-limit'])->assertUnprocessable()->assertJsonValidationErrors('sections.1.content.benefits');
+        $invalid = $payload; $invalid['sections'][2]['type'] = 'story';
+        $this->withToken($token)->postJson('/api/admin/landing-pages', [...$invalid, 'slug' => 'old-media-limit'])->assertUnprocessable()->assertJsonValidationErrors('sections.2.content.storyMedia');
+        $invalid = $payload; unset($invalid['sections'][0]['content']);
+        $this->withToken($token)->postJson('/api/admin/landing-pages', [...$invalid, 'slug' => 'missing-block-content'])->assertUnprocessable()->assertJsonValidationErrors('sections.0.content');
+        $invalid = $payload; $invalid['sections'][1]['content']['featureColumns'] = 4;
+        $this->withToken($token)->postJson('/api/admin/landing-pages', [...$invalid, 'slug' => 'invalid-columns'])->assertUnprocessable()->assertJsonValidationErrors('sections.1.content.featureColumns');
+    }
+
+    public function test_story_layout_is_saved_preserved_by_block_id_and_logged(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'story-layout@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'story-layout-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'story-layout-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = ['slug' => 'story-layout-page', 'enabled' => true, 'products' => [['id' => $product->id]], 'theme' => 'blue', 'videoShape' => 'wide', 'benefits' => [], 'photos' => [], 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => []];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->assertJsonPath('storyLayout', '')->json('id');
+        $payload['storyLayout'] = '3-wide-tall';
+        $payload['sections'] = [['id' => 'one', 'type' => 'story', 'enabled' => true, 'content' => ['story' => 'One', 'storyLayout' => 'one']], ['id' => 'two', 'type' => 'story', 'enabled' => true, 'content' => ['story' => 'Two', 'storyLayout' => 'two']]];
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()->assertJsonPath('storyLayout', '3-wide-tall');
+        $changes = AuditLog::where('subject_type', 'landing_page')->where('subject_id', $id)->latest('id')->firstOrFail()->changes;
+        $this->assertContains(['label' => 'Description layout', 'from' => '', 'to' => '3-wide-tall'], $changes);
+        unset($payload['storyLayout'], $payload['sections'][0]['content']['storyLayout'], $payload['sections'][1]['content']['storyLayout']);
+        $payload['sections'] = array_reverse($payload['sections']);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()->assertJsonPath('storyLayout', '3-wide-tall')->assertJsonPath('sections.0.content.storyLayout', 'two')->assertJsonPath('sections.1.content.storyLayout', 'one');
+        $this->getJson('/api/landing-pages/story-layout-page')->assertOk()->assertJsonPath('sections.0.content.storyLayout', 'two');
+        $this->withToken($token)->getJson('/api/admin/landing-pages')->assertOk()->assertJsonPath('0.storyLayout', '3-wide-tall');
+        $payload['storyLayout'] = str_repeat('a', 41);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertUnprocessable()->assertJsonValidationErrors('storyLayout');
+    }
+
+    public function test_hide_stats_defaults_to_false_and_survives_updates_that_omit_it(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'hide-stats@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $category = ProductCategory::create(['name' => 'Clothes', 'slug' => 'hide-stats-clothes']);
+        $product = Product::create(['category_id' => $category->id, 'name' => 'Polo', 'slug' => 'hide-stats-polo', 'product_type' => 'simple', 'status' => 'active']);
+        $payload = ['slug' => 'hide-stats-page', 'enabled' => true, 'products' => [['id' => $product->id]], 'theme' => 'blue', 'videoShape' => 'wide', 'benefits' => [], 'photos' => [], 'reviewIds' => [], 'quotes' => [], 'faqs' => [], 'sections' => []];
+        $id = $this->withToken($token)->postJson('/api/admin/landing-pages', $payload)->assertCreated()->assertJsonPath('hideStats', false)->json('id');
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'hideStats' => '1'])->assertOk()->assertJsonPath('hideStats', true);
+        $changes = AuditLog::where('subject_type', 'landing_page')->where('subject_id', $id)->latest('id')->firstOrFail()->changes;
+        $this->assertContains(['label' => 'Hide stats', 'from' => 'No', 'to' => 'Yes'], $changes);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", $payload)->assertOk()->assertJsonPath('hideStats', true);
+        $this->getJson('/api/landing-pages/hide-stats-page')->assertOk()->assertJsonPath('hideStats', true);
+        $this->withToken($token)->getJson('/api/admin/landing-pages')->assertOk()->assertJsonPath('0.hideStats', true);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'hideStats' => false])->assertOk()->assertJsonPath('hideStats', false);
+        $this->withToken($token)->postJson("/api/admin/landing-pages/{$id}", [...$payload, 'hideStats' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('hideStats');
+    }
+
     public function test_activity_names_changed_page_fields_and_summarizes_lists(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'landing-audit@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

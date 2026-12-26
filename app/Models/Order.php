@@ -10,6 +10,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Order extends Model
 {
     use SoftDeletes;
+
+    public function scopePlacedBetween($query, $from, $to)
+    {
+        return $query->whereRaw('COALESCE(orders.placed_at, orders.created_at) BETWEEN ? AND ?', [$from, $to]);
+    }
     public const MANUAL_PAYMENT_CODES = ['bangla_qr', 'bkash', 'nagad', 'rocket', 'upay', 'bank'];
     protected $with = ['couponRedemptions.coupon'];
     protected $appends = ['applied_discounts', 'payable'];

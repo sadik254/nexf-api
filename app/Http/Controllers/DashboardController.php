@@ -26,7 +26,7 @@ class DashboardController extends Controller
         'chapainawabganj' => 'Rajshahi', 'chattogram' => 'Chattogram', 'chittagong' => 'Chattogram', 'chuadanga' => 'Khulna', 'comilla' => 'Chattogram',
         'cumilla' => 'Chattogram', "cox's bazar" => 'Chattogram', 'coxs bazar' => 'Chattogram', 'dhaka' => 'Dhaka', 'dinajpur' => 'Rangpur',
         'faridpur' => 'Dhaka', 'feni' => 'Chattogram', 'gaibandha' => 'Rangpur', 'gazipur' => 'Dhaka', 'gopalganj' => 'Dhaka',
-        'habiganj' => 'Sylhet', 'jamalpur' => 'Mymensingh', 'jashore' => 'Khulna', 'jessore' => 'Khulna', 'jhalokati' => 'Barishal',
+        'habiganj' => 'Sylhet', 'jamalpur' => 'Mymensingh', 'jashore' => 'Khulna', 'jessore' => 'Khulna', 'jhalokati' => 'Barishal', 'jhalokathi' => 'Barishal',
         'jhenaidah' => 'Khulna', 'joypurhat' => 'Rajshahi', 'khagrachhari' => 'Chattogram', 'khulna' => 'Khulna', 'kishoreganj' => 'Dhaka',
         'kurigram' => 'Rangpur', 'kushtia' => 'Khulna', 'lakshmipur' => 'Chattogram', 'lalmonirhat' => 'Rangpur', 'madaripur' => 'Dhaka',
         'magura' => 'Khulna', 'manikganj' => 'Dhaka', 'meherpur' => 'Khulna', 'moulvibazar' => 'Sylhet', 'munshiganj' => 'Dhaka',
@@ -66,8 +66,8 @@ class DashboardController extends Controller
             'from' => ['sometimes', 'date_format:Y-m-d'],
             'to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
-        $to = isset($data['to']) ? CarbonImmutable::parse($data['to'])->endOfDay() : CarbonImmutable::now()->endOfDay();
-        $from = isset($data['from']) ? CarbonImmutable::parse($data['from'])->startOfDay() : $to->startOfMonth();
+        $to = isset($data['to']) ? CarbonImmutable::parse($data['to'], 'Asia/Dhaka')->endOfDay() : CarbonImmutable::now('Asia/Dhaka')->endOfDay();
+        $from = isset($data['from']) ? CarbonImmutable::parse($data['from'], 'Asia/Dhaka')->startOfDay() : $to->startOfMonth();
         abort_if($from->diffInDays($to) > 366, 422, 'Dashboard date range cannot exceed 367 days.');
         $days = $from->diffInDays($to) + 1;
         return [$from, $to, $from->subDays($days), $from->subDay()->endOfDay()];
@@ -84,18 +84,20 @@ class DashboardController extends Controller
 
     private function payload(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $previousFrom, CarbonImmutable $previousTo, bool $houseOnly = false): array
     {
-        $orders = $this->orders($seller)->whereBetween('orders.created_at', [$from, $to]);
-        $previousOrders = $this->orders($seller)->whereBetween('orders.created_at', [$previousFrom, $previousTo]);
+        $orders = $this->orders($seller)->placedBetween($from->utc(), $to->utc());
+        $previousOrders = $this->orders($seller)->placedBetween($previousFrom->utc(), $previousTo->utc());
         $revenue = $this->revenue($seller, $from, $to);
         $previousRevenue = $this->revenue($seller, $previousFrom, $previousTo);
         $orderCount = (clone $orders)->count();
         $previousOrderCount = (clone $previousOrders)->count();
         $productQuery = Product::query()->when($seller, fn (Builder $q) => $q->where('seller_id', $seller->id));
-        $productsCreated = (clone $productQuery)->whereBetween('created_at', [$from, $to])->count();
-        $previousProductsCreated = (clone $productQuery)->whereBetween('created_at', [$previousFrom, $previousTo])->count();
-        $newCustomers = $seller ? null : Customer::whereBetween('created_at', [$from, $to])->count();
-        $previousNewCustomers = $seller ? null : Customer::whereBetween('created_at', [$previousFrom, $previousTo])->count();
+        $productsCreated = (clone $productQuery)->whereBetween('created_at', [$from->utc(), $to->utc()])->count();
+        $previousProductsCreated = (clone $productQuery)->whereBetween('created_at', [$previousFrom->utc(), $previousTo->utc()])->count();
+        $newCustomers = $seller ? null : Customer::whereBetween('created_at', [$from->utc(), $to->utc()])->count();
+        $previousNewCustomers = $seller ? null : Customer::whereBetween('created_at', [$previousFrom->utc(), $previousTo->utc()])->count();
         $reviewQuery = Review::query()->where('status', 'approved')->whereHas('product', fn (Builder $q) => $seller ? $q->where('seller_id', $seller->id) : $q->whereNull('seller_id'));
+
+        [$salesByDivision, $salesByDistrict] = $this->salesByLocation($seller, $from, $to, $houseOnly);
 
         return [
             'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
@@ -110,7 +112,7 @@ class DashboardController extends Controller
                 'customers' => $seller ? null : Customer::count(),
                 'customers_change' => $seller ? null : $this->change($newCustomers ?? 0, $previousNewCustomers ?? 0),
                 'new_customers' => $newCustomers,
-                'units_sold' => $this->items($seller)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('quantity'),
+                'units_sold' => $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('quantity'),
                 'average_rating' => $seller ? round((float) $reviewQuery->avg('rating'), 1) : null,
                 'review_count' => $seller ? $reviewQuery->count() : null,
             ],
@@ -121,7 +123,8 @@ class DashboardController extends Controller
             'top_sellers' => $seller ? [] : $this->topSellers($from, $to),
             'sales_breakdown' => $this->salesBreakdown($seller, $from, $to, $houseOnly),
             'top_categories' => $this->topCategories($seller, $from, $to),
-            'sales_by_division' => $this->salesByDivision($seller, $from, $to, $houseOnly),
+            'sales_by_division' => $salesByDivision,
+            'sales_by_district' => $salesByDistrict,
             'recent_orders' => $this->recentOrders($seller),
             'inventory_alerts' => $this->inventoryAlerts($productQuery),
         ];
@@ -135,7 +138,7 @@ class DashboardController extends Controller
         $payload = $this->payload(null, $from, $to, $previousFrom, $previousTo, true);
         $items = fn (CarbonImmutable $start, CarbonImmutable $end) => OrderItem::query()
             ->whereNull('seller_id')
-            ->whereHas('order', fn (Builder $order) => $order->whereBetween('created_at', [$start, $end])->where('status', '!=', 'cancelled'));
+            ->whereHas('order', fn (Builder $order) => $order->placedBetween($start->utc(), $end->utc())->where('status', '!=', 'cancelled'));
         $revenue = (float) $items($from, $to)->sum('line_subtotal');
         $previousRevenue = (float) $items($previousFrom, $previousTo)->sum('line_subtotal');
         $payload['stats']['revenue'] = round($revenue, 2);
@@ -148,9 +151,9 @@ class DashboardController extends Controller
     private function houseTrend(CarbonImmutable $from, CarbonImmutable $to): array
     {
         $items = OrderItem::query()->whereNull('seller_id')
-            ->whereHas('order', fn (Builder $order) => $order->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
-            ->with('order:id,created_at')->get();
-        $daily = $items->groupBy(fn (OrderItem $item) => $item->order->created_at->toDateString())
+            ->whereHas('order', fn (Builder $order) => $order->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+            ->with('order:id,created_at,placed_at')->get();
+        $daily = $items->groupBy(fn (OrderItem $item) => ($item->order->placed_at ?? $item->order->created_at)->copy()->timezone('Asia/Dhaka')->toDateString())
             ->map(fn ($rows) => round((float) $rows->sum('line_subtotal'), 2));
         $span = $from->diffInDays($to);
         $monthly = $span > 62;
@@ -175,8 +178,8 @@ class DashboardController extends Controller
 
     private function revenue(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): float
     {
-        if (!$seller) return (float) Order::whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('total');
-        return (float) OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->visibleToSeller()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('line_subtotal');
+        if (!$seller) return (float) Order::placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('total');
+        return (float) OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->visibleToSeller()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('line_subtotal');
     }
 
     private function change(float|int $current, float|int $previous): ?float
@@ -188,9 +191,9 @@ class DashboardController extends Controller
     private function trend(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $items = $seller
-            ? OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->with('order:id,created_at')->get()
-            : Order::whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->get(['created_at', 'total']);
-        $daily = $items->groupBy(fn ($row) => ($seller ? $row->order->created_at : $row->created_at)->toDateString())
+            ? OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->with('order:id,created_at,placed_at')->get()
+            : Order::placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->get(['created_at', 'placed_at', 'total']);
+        $daily = $items->groupBy(fn ($row) => ($seller ? ($row->order->placed_at ?? $row->order->created_at) : ($row->placed_at ?? $row->created_at))->copy()->timezone('Asia/Dhaka')->toDateString())
             ->map(fn ($rows) => round((float) $rows->sum($seller ? 'line_subtotal' : 'total'), 2));
         $span = $from->diffInDays($to);
         $step = $span > 62 ? 'month' : 'day';
@@ -212,19 +215,19 @@ class DashboardController extends Controller
     private function metricTrends(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $monthly = $from->diffInDays($to) > 62;
-        $bucket = fn ($date) => CarbonImmutable::parse($date)->format($monthly ? 'Y-m' : 'Y-m-d');
-        $orders = $this->orders($seller)->whereBetween('orders.created_at', [$from, $to])
-            ->get(['id', 'created_at', 'total', 'status']);
+        $bucket = fn ($date) => CarbonImmutable::parse($date)->timezone('Asia/Dhaka')->format($monthly ? 'Y-m' : 'Y-m-d');
+        $orders = $this->orders($seller)->placedBetween($from->utc(), $to->utc())
+            ->get(['id', 'created_at', 'placed_at', 'total', 'status']);
         $items = $this->items($seller)->whereHas('order', fn (Builder $q) => $q
-            ->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
-            ->with('order:id,created_at')->get(['id', 'order_id', 'quantity', 'line_subtotal', 'line_profit']);
+            ->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+            ->with('order:id,created_at,placed_at')->get(['id', 'order_id', 'quantity', 'line_subtotal', 'line_profit']);
         $customerRows = $seller
-            ? Review::query()->where('status', 'approved')->whereBetween('created_at', [$from, $to])
+            ? Review::query()->where('status', 'approved')->whereBetween('created_at', [$from->utc(), $to->utc()])
                 ->whereHas('product', fn (Builder $q) => $q->where('seller_id', $seller->id))->get(['id', 'created_at'])
-            : Customer::query()->whereBetween('created_at', [$from, $to])->get(['id', 'created_at']);
+            : Customer::query()->whereBetween('created_at', [$from->utc(), $to->utc()])->get(['id', 'created_at']);
 
-        $orderBuckets = $orders->groupBy(fn ($order) => $bucket($order->created_at));
-        $itemBuckets = $items->groupBy(fn ($item) => $bucket($item->order->created_at));
+        $orderBuckets = $orders->groupBy(fn ($order) => $bucket($order->placed_at ?? $order->created_at));
+        $itemBuckets = $items->groupBy(fn ($item) => $bucket($item->order->placed_at ?? $item->order->created_at));
         $customerBuckets = $customerRows->groupBy(fn ($row) => $bucket($row->created_at));
         $result = ['sales' => [], 'profit' => [], 'orders' => [], 'units' => [], 'average' => [], 'customers' => []];
         for ($cursor = $from; $cursor <= $to; $cursor = $monthly ? $cursor->addMonth()->startOfMonth() : $cursor->addDay()) {
@@ -252,13 +255,13 @@ class DashboardController extends Controller
     private function pipeline(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $statuses = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'completed', 'cancelled'];
-        $counts = $this->orders($seller)->whereBetween('orders.created_at', [$from, $to])->select('status')->get()->countBy('status');
+        $counts = $this->orders($seller)->placedBetween($from->utc(), $to->utc())->select('status')->get()->countBy('status');
         return collect($statuses)->map(fn ($status) => ['status' => $status, 'label' => ucfirst($status), 'value' => (int) ($counts[$status] ?? 0)])->values()->all();
     }
 
     private function topProducts(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
+        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->leftJoin('products', 'products.id', '=', 'order_items.product_id')
             ->selectRaw('order_items.product_id, order_items.product_name, COALESCE(products.slug, order_items.product_slug) as product_slug, order_items.product_thumbnail, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
             ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_slug', 'products.slug', 'order_items.product_thumbnail')->orderByDesc('units_sold')->limit(5)->get()->map(fn ($row) => [
@@ -269,7 +272,7 @@ class DashboardController extends Controller
 
     private function topSellers(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $items = OrderItem::query()->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'));
+        $items = OrderItem::query()->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'));
         $total = (float) (clone $items)->sum('line_subtotal');
         $house = Store::primary();
 
@@ -288,13 +291,13 @@ class DashboardController extends Controller
     {
         $items = $this->items($seller)
             ->when($houseOnly, fn (Builder $query) => $query->whereNull('order_items.seller_id'))
-            ->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'));
+            ->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'));
         $gross = (float) (clone $items)->sum('line_subtotal');
         $profit = (float) (clone $items)->sum('line_profit');
         $returns = ReturnRequest::query()
             ->with('item:id,quantity,line_subtotal,line_cost,line_profit')
             ->where('status', 'refunded')
-            ->whereBetween('completed_at', [$from, $to])
+            ->whereBetween('completed_at', [$from->utc(), $to->utc()])
             ->when($seller, fn (Builder $query) => $query->where('seller_id', $seller->id))
             ->when($houseOnly, fn (Builder $query) => $query->whereNull('seller_id'))
             ->get();
@@ -305,21 +308,21 @@ class DashboardController extends Controller
 
             return (float) $item->line_profit * min(1, (int) $return->quantity / (int) $item->quantity);
         });
-        $orderScope = fn (Builder $query) => $query->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled');
+        $orderScope = fn (Builder $query) => $query->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled');
         $discounts = $seller
             ? (float) \App\Models\CouponRedemption::query()
                 ->whereHas('order', $orderScope)
                 ->whereHas('coupon', fn (Builder $coupon) => $coupon->where('seller_id', $seller->id)
                     ->where(fn (Builder $shipping) => $shipping->where('discount_kind', '!=', 'shipping')->where('applies_to', '!=', 'shipping')))
                 ->sum('discount_amount')
-            : (float) Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('discount_total');
+            : (float) Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('discount_total');
         $shipping = $seller
             ? (float) OrderStoreGroup::query()->where('seller_id', $seller->id)->where('status', '!=', 'cancelled')
-                ->whereHas('order', fn (Builder $order) => $order->visibleToSeller()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('shipping_charge')
+                ->whereHas('order', fn (Builder $order) => $order->visibleToSeller()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('shipping_charge')
             : ($houseOnly
                 ? (float) OrderStoreGroup::query()->where('ships_by', 'nexf')->where('status', '!=', 'cancelled')
-                    ->whereHas('order', fn (Builder $order) => $order->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))->sum('shipping_charge')
-                : (float) Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')->sum('shipping_charge'));
+                    ->whereHas('order', fn (Builder $order) => $order->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('shipping_charge')
+                : (float) Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('shipping_charge'));
         $netSales = $gross - $discounts - $returnTotal;
 
         return ['gross_sales' => round($gross, 2), 'discounts' => round($discounts, 2), 'returns' => round($returnTotal, 2), 'net_sales' => round($netSales, 2), 'shipping' => round($shipping, 2), 'total_sales' => round($netSales + $shipping, 2), 'profit' => round($profit - $returnedProfit, 2)];
@@ -327,7 +330,7 @@ class DashboardController extends Controller
 
     private function topCategories(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled'))
+        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->join('products', 'products.id', '=', 'order_items.product_id')
             ->join('product_categories', 'product_categories.id', '=', 'products.category_id')
             ->selectRaw('product_categories.id, product_categories.name, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
@@ -336,34 +339,49 @@ class DashboardController extends Controller
     }
 
     /** Sales geography comes from the delivery district, never visitor IP location. */
-    private function salesByDivision(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
+    private function salesByLocation(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
     {
         if ($seller || $houseOnly) {
             $items = OrderItem::query()
                 ->when($seller, fn (Builder $query) => $query->where('order_items.seller_id', $seller->id))
                 ->when($houseOnly, fn (Builder $query) => $query->whereNull('order_items.seller_id'))
                 ->whereHas('order', fn (Builder $order) => $order
-                    ->whereBetween('created_at', [$from, $to])
+                    ->placedBetween($from->utc(), $to->utc())
                     ->where('status', '!=', 'cancelled')
                     ->when($seller, fn (Builder $query) => $query->visibleToSeller()))
                 ->join('orders', 'orders.id', '=', 'order_items.order_id')
                 ->selectRaw('orders.shipping_district, COUNT(DISTINCT order_items.order_id) as orders, SUM(order_items.line_subtotal) as revenue')
                 ->groupBy('orders.shipping_district')->get();
         } else {
-            $items = Order::query()->whereBetween('created_at', [$from, $to])->where('status', '!=', 'cancelled')
+            $items = Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')
                 ->selectRaw('shipping_district, COUNT(*) as orders, SUM(total) as revenue')
                 ->groupBy('shipping_district')->get();
         }
 
-        return $items->map(function ($row): array {
+        $aliases = [
+            'barisal' => 'barishal', 'bogra' => 'bogura', 'chittagong' => 'chattogram',
+            'comilla' => 'cumilla', 'coxs bazar' => "cox's bazar", 'jessore' => 'jashore',
+            'jhalokati' => 'jhalokathi',
+        ];
+        $districts = $items->map(function ($row) use ($aliases): array {
             $district = strtolower(trim((string) $row->shipping_district));
+            $district = $aliases[$district] ?? $district;
             $division = self::DISTRICT_DIVISIONS[$district] ?? 'Other';
-            return ['division' => $division, 'orders' => (int) $row->orders, 'revenue' => (float) $row->revenue];
-        })->groupBy('division')->map(fn ($rows, string $division) => [
+            return ['district' => $division === 'Other' ? 'Other' : ucwords($district), 'division' => $division, 'orders' => (int) $row->orders, 'revenue' => (float) $row->revenue];
+        })->groupBy('district')->map(fn ($rows, string $district) => [
+            'district' => $district,
+            'division' => $rows->first()['division'],
+            'orders' => (int) $rows->sum('orders'),
+            'revenue' => round((float) $rows->sum('revenue'), 2),
+        ])->sortByDesc('revenue')->values();
+
+        $divisions = $districts->groupBy('division')->map(fn ($rows, string $division) => [
             'division' => $division,
             'orders' => (int) $rows->sum('orders'),
             'revenue' => round((float) $rows->sum('revenue'), 2),
         ])->sortByDesc('revenue')->values()->all();
+
+        return [$divisions, $districts->all()];
     }
 
     private function recentOrders(?Seller $seller): array
