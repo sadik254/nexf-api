@@ -16,6 +16,44 @@ class PartnerPayoutTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_migration_snapshots_existing_pending_requests_and_marks_legacy_paid(): void
+    {
+        $migration = require database_path('migrations/2026_12_26_000001_add_payout_account_snapshots.php');
+        $migration->down();
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'migration-snapshot@example.test', 'store_name' => 'Store', 'store_slug' => 'migration-snapshot', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $account = \App\Models\PartnerPayoutAccount::create(['seller_id' => $seller->id, 'provider' => 'bkash', 'account' => '01700000000']);
+        $pendingId = \Illuminate\Support\Facades\DB::table('partner_withdrawals')->insertGetId(['seller_id' => $seller->id, 'partner_payout_account_id' => $account->id, 'amount' => 500, 'status' => 'requested', 'created_at' => now(), 'updated_at' => now()]);
+        $paidId = \Illuminate\Support\Facades\DB::table('partner_withdrawals')->insertGetId(['seller_id' => $seller->id, 'partner_payout_account_id' => $account->id, 'amount' => 500, 'status' => 'paid', 'created_at' => now(), 'updated_at' => now()]);
+        $migration->up();
+        $pending = PartnerWithdrawal::findOrFail($pendingId);
+        $this->assertSame('bkash', $pending->method);
+        $this->assertSame('01700000000', json_decode($pending->account_details, true)['account']);
+        $this->assertSame(1, (int) PartnerWithdrawal::findOrFail($paidId)->allocation_legacy);
+        $account->delete();
+        $this->assertSame('bkash', $pending->fresh()->method);
+    }
+
+    public function test_withdrawal_snapshot_survives_account_edits_and_only_paid_requests_allocate(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'snapshot@example.test', 'store_name' => 'Store', 'store_slug' => 'snapshot-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 0]);
+        $sellerToken = $seller->createToken('seller', ['seller'])->plainTextToken;
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'snapshot-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $adminToken = $admin->createToken('admin', ['admin'])->plainTextToken;
+        $order = Order::create(['order_number' => 'SNAP-1', 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 1500, 'total' => 1500, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        OrderItem::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 1500, 'unit_buying_price' => 0, 'line_subtotal' => 1500, 'line_cost' => 0, 'line_profit' => 1500, 'commission_rate' => 0, 'fulfillment_status' => 'delivered', 'delivered_at' => now()->subDays(10)]);
+        $accountId = $this->withToken($sellerToken)->postJson('/api/seller/payout-accounts', ['provider' => 'bkash', 'account' => '01700000000'])->assertCreated()->json('id');
+        $rejected = $this->withToken($sellerToken)->postJson('/api/seller/payouts/withdraw', ['amount' => 500, 'payout_account_id' => $accountId])->assertCreated()->json('id');
+        $this->withToken($adminToken)->postJson("/api/admin/partner-withdrawals/{$rejected}", ['status' => 'rejected'])->assertOk();
+        $this->assertDatabaseCount('seller_payout_allocations', 0);
+        $withdrawal = $this->withToken($sellerToken)->postJson('/api/seller/payouts/withdraw', ['amount' => 1500, 'payout_account_id' => $accountId])->assertCreated()->assertJsonPath('method', 'bkash')->json('id');
+        $this->withToken($sellerToken)->postJson("/api/seller/payout-accounts/{$accountId}", ['provider' => 'nagad', 'account' => '01800000000'])->assertOk();
+        $this->withToken($adminToken)->postJson("/api/admin/partner-withdrawals/{$withdrawal}", ['status' => 'paid', 'transaction_id' => 'TX1'])->assertOk();
+        $response = $this->withToken($sellerToken)->getJson('/api/seller/payouts')->assertOk()->assertJsonPath('earnings.0.order_number', 'SNAP-1')->assertJsonPath('earnings.0.withdrawal_reference', 'PAY-'.str_pad((string) $withdrawal, 5, '0', STR_PAD_LEFT))->assertJsonPath('withdrawals.0.method', 'bkash');
+        $this->assertSame('01700000000', json_decode($response->json('withdrawals.0.account_details'), true)['account']);
+        $this->withToken($sellerToken)->postJson("/api/seller/payout-accounts/{$accountId}/delete")->assertOk();
+        $this->withToken($adminToken)->getJson('/api/admin/partner-withdrawals')->assertOk()->assertJsonPath('data.0.method', 'bkash');
+    }
+
     public function test_seller_manages_a_payout_account_and_admin_settles_request(): void
     {
         $seller = Seller::create([
@@ -52,7 +90,9 @@ class PartnerPayoutTest extends TestCase
 
         $earnings = $this->withToken($seller->createToken('test', ['seller:basic'])->plainTextToken)->getJson('/api/seller/payouts')->assertOk()->json('earnings');
 
-        $this->assertTrue(collect($earnings)->contains('id', 'refund-' . ReturnRequest::where('reference', 'RET-BALANCE')->value('id')));
+        $refund = collect($earnings)->firstWhere('id', 'refund-' . ReturnRequest::where('reference', 'RET-BALANCE')->value('id'));
+        $this->assertNotNull($refund);
+        $this->assertSame('REFUND-PAYOUT', $refund['order_number']);
         $this->assertFalse(collect($earnings)->contains('id', 'refund-' . ReturnRequest::where('reference', 'RET-ORIGINAL')->value('id')));
     }
 }

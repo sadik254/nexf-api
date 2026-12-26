@@ -118,8 +118,12 @@ class PartnerPayoutController extends Controller
         $admin = $request->user(); abort_unless($admin instanceof Admin, 403);
         $data = $request->validate(['status' => ['required', Rule::in(['paid', 'rejected'])], 'transaction_id' => ['nullable', 'string', 'max:255', 'required_if:status,paid'], 'admin_note' => ['nullable', 'string', 'max:2000']]);
         $row = DB::transaction(function () use ($partnerWithdrawal, $admin, $data) {
+            $seller = $partnerWithdrawal->seller_id ? Seller::whereKey($partnerWithdrawal->seller_id)->lockForUpdate()->first() : null;
             $locked = PartnerWithdrawal::lockForUpdate()->findOrFail($partnerWithdrawal->id);
             if ($locked->status !== 'requested') throw ValidationException::withMessages(['status' => ['Only pending requests may be processed.']]);
+            if ($data['status'] === 'paid' && $seller) {
+                app(\App\Services\SellerPayoutAllocationService::class)->allocate($seller, $locked, $this->earnings('seller', $seller));
+            }
             $locked->update(['status' => $data['status'], 'transaction_id' => $data['transaction_id'] ?? null, 'admin_note' => $data['admin_note'] ?? null, 'processed_by_admin_id' => $admin->id, 'processed_at' => now()]);
             return $locked->fresh(['seller:id,seller_name,store_name,email,phone', 'reseller:id,name,email,phone', 'account']);
         });
@@ -130,12 +134,13 @@ class PartnerPayoutController extends Controller
     {
         $data = $request->validate(['amount' => ['required', 'numeric', 'min:' . self::MINIMUM], 'payout_account_id' => ['required', 'integer']]);
         $withdrawal = DB::transaction(function () use ($type, $owner, $data) {
+            $owner->newQuery()->whereKey($owner->id)->lockForUpdate()->firstOrFail();
             $account = $this->accountsFor($type, $owner)->whereKey($data['payout_account_id'])->lockForUpdate()->firstOrFail();
             $existing = $this->withdrawalsFor($type, $owner)->where('status', 'requested')->lockForUpdate()->exists();
             if ($existing) throw ValidationException::withMessages(['amount' => ['You already have a payout request in review.']]);
             $available = $this->balance($type, $owner)['available'];
             if ((float) $data['amount'] > $available) throw ValidationException::withMessages(['amount' => ['Amount exceeds your available balance.']]);
-            $withdrawal = PartnerWithdrawal::create($this->ownerKey($type, $owner) + ['partner_payout_account_id' => $account->id, 'amount' => $data['amount']]);
+            $withdrawal = PartnerWithdrawal::create($this->ownerKey($type, $owner) + ['partner_payout_account_id' => $account->id, 'amount' => $data['amount']] + $this->accountSnapshot($account));
             $withdrawal->update(['reference' => 'PAY-' . str_pad((string) $withdrawal->id, 5, '0', STR_PAD_LEFT)]);
             return $withdrawal;
         });
@@ -148,9 +153,9 @@ class PartnerPayoutController extends Controller
         $balance = $this->balance($type, $owner);
         return ['balance' => $balance, 'commission_rate' => (float) $owner->commission_rate,
             'rules' => ['min_amount' => self::MINIMUM, 'hold_days' => $type === 'seller' ? self::HOLD_DAYS : 0],
-            'earnings' => $this->earnings($type, $owner),
+            'earnings' => $type === 'seller' ? app(\App\Services\SellerPayoutAllocationService::class)->withReferences($owner, $this->earnings($type, $owner)) : $this->earnings($type, $owner),
             'accounts' => $this->accountsFor($type, $owner)->orderBy('id')->get()->map(fn (PartnerPayoutAccount $account) => $this->account($account)),
-            'withdrawals' => $this->withdrawalsFor($type, $owner)->latest()->get()];
+            'withdrawals' => $this->withdrawalsFor($type, $owner)->with('account')->latest()->get()->map(fn (PartnerWithdrawal $row) => $this->withdrawalRow($row))];
     }
 
     private function balance(string $type, Seller|Reseller $owner): array
@@ -178,29 +183,29 @@ class PartnerPayoutController extends Controller
             $rate = fn ($itemRate) => (float) ($itemRate ?? $owner->commission_rate) / 100;
             // One ledger row. `amount`/`state` drive the balance; `ref`/`gross`/`fee`/`net`/
             // `available_on`/`settled` are what the console's Earnings table shows.
-            $row = function (string $id, string $kind, ?string $ref, $at, float $gross, float $fee, bool $held) {
+            $row = function (string $id, string $kind, ?string $ref, $at, float $gross, float $fee, bool $held, ?string $orderNumber) {
                 $availableOn = $held ? $at->copy()->addDays(self::HOLD_DAYS) : $at;
                 $net = round($gross - $fee, 2);
-                return ['id' => $id, 'kind' => $kind, 'ref' => $ref, 'date' => $at->toIso8601String(), 'gross' => round($gross, 2), 'fee' => round($fee, 2), 'net' => $net,
+                return ['id' => $id, 'kind' => $kind, 'ref' => $ref, 'order_number' => $orderNumber, 'date' => $at->toIso8601String(), 'gross' => round($gross, 2), 'fee' => round($fee, 2), 'net' => $net,
                     'available_on' => $availableOn->toIso8601String(), 'settled' => $availableOn->lte(now()), 'amount' => $net, 'state' => $availableOn->lte(now()) ? 'settled' : 'settling'];
             };
             // Sales: each delivered line, less NEXF's commission, held for the return window.
             $rows = OrderItem::query()->with('order:id,order_number')->where('seller_id', $owner->id)->where('fulfillment_status', 'delivered')->whereNotNull('delivered_at')->get()
-                ->map(fn (OrderItem $item) => $row('item-' . $item->id, 'order', $item->order?->order_number, $item->delivered_at, (float) $item->line_subtotal, (float) $item->line_subtotal * $rate($item->commission_rate), true));
+                ->map(fn (OrderItem $item) => $row('item-' . $item->id, 'order', $item->order?->order_number, $item->delivered_at, (float) $item->line_subtotal, (float) $item->line_subtotal * $rate($item->commission_rate), true, $item->order?->order_number));
             // Parcels the store shipped itself: it keeps the delivery charge, pays its own coupons,
             // and already holds the COD its courier collected - that is settled at once.
-            $parcels = OrderStoreGroup::query()->where('seller_id', $owner->id)->where('ships_by', 'seller')->whereNotNull('delivered_at')->whereNotIn('status', ['return_pending', 'returned', 'cancelled'])->get();
+            $parcels = OrderStoreGroup::query()->with('order:id,order_number')->where('seller_id', $owner->id)->where('ships_by', 'seller')->whereNotNull('delivered_at')->whereNotIn('status', ['return_pending', 'returned', 'cancelled'])->get();
             foreach ($parcels as $group) {
                 if ((float) $group->shipping_charge > 0 || (float) $group->seller_funded_discount > 0) {
-                    $rows->push($row('delivery-' . $group->id, 'delivery', $group->number, $group->delivered_at, (float) $group->shipping_charge, (float) $group->seller_funded_discount, true));
+                    $rows->push($row('delivery-' . $group->id, 'delivery', $group->number, $group->delivered_at, (float) $group->shipping_charge, (float) $group->seller_funded_discount, true, $group->order?->order_number));
                 }
-                if ((float) $group->cod_amount > 0) $rows->push($row('cod-' . $group->id, 'cod', $group->number, $group->delivered_at, 0, (float) $group->cod_amount, false));
+                if ((float) $group->cod_amount > 0) $rows->push($row('cod-' . $group->id, 'cod', $group->number, $group->delivered_at, 0, (float) $group->cod_amount, false, $group->order?->order_number));
             }
             // Refunds NEXF paid out on the store's returns come back off its earnings.
-            $refunds = ReturnRequest::query()->with('item:id,commission_rate')->where('seller_id', $owner->id)->where('status', 'refunded')->where('refund_to', 'balance')->whereNotNull('completed_at')->get();
+            $refunds = ReturnRequest::query()->with(['item:id,commission_rate', 'order:id,order_number'])->where('seller_id', $owner->id)->where('status', 'refunded')->where('refund_to', 'balance')->whereNotNull('completed_at')->get();
             foreach ($refunds as $return) {
                 $refund = (float) $return->refund_amount;
-                $rows->push($row('refund-' . $return->id, 'refund', $return->reference, $return->completed_at, -$refund, -$refund * $rate($return->item?->commission_rate), false));
+                $rows->push($row('refund-' . $return->id, 'refund', $return->reference, $return->completed_at, -$refund, -$refund * $rate($return->item?->commission_rate), false, $return->order?->order_number));
             }
             return $rows->sortByDesc('date')->values()->all();
         }
@@ -225,5 +230,7 @@ class PartnerPayoutController extends Controller
     private function accountsFor(string $type, Seller|Reseller $owner) { return PartnerPayoutAccount::query()->where($this->ownerKey($type, $owner)); }
     private function withdrawalsFor(string $type, Seller|Reseller $owner) { return PartnerWithdrawal::query()->where($this->ownerKey($type, $owner)); }
     private function account(PartnerPayoutAccount $account): array { return ['id' => (string) $account->id, 'provider' => $account->provider, 'account' => $account->account, 'holder' => $account->holder, 'bank' => $account->bank, 'branch' => $account->branch, 'isSelected' => $account->is_selected]; }
-    private function adminRow(PartnerWithdrawal $row): array { $payee = $row->seller ?: $row->reseller; return $row->toArray() + ['payee' => ['name' => $payee?->seller_name ?? $payee?->name, 'email' => $payee?->email, 'phone' => $payee?->phone, 'store_name' => $payee instanceof Seller ? $payee->store_name : null], 'payee_type' => $row->seller_id ? 'seller' : 'reseller']; }
+    private function accountSnapshot(PartnerPayoutAccount $account): array { return ['method' => $account->provider, 'account_details' => json_encode(['provider' => $account->provider, 'account' => $account->account, 'holder' => $account->holder, 'bank' => $account->bank, 'branch' => $account->branch], JSON_THROW_ON_ERROR)]; }
+    private function withdrawalRow(PartnerWithdrawal $row): array { $data = $row->toArray(); if ($row->method === null && $row->account && $row->created_at && $row->account->updated_at && $row->account->updated_at->lt($row->created_at)) $data = array_merge($data, $this->accountSnapshot($row->account)); return $data; }
+    private function adminRow(PartnerWithdrawal $row): array { $payee = $row->seller ?: $row->reseller; return $this->withdrawalRow($row) + ['payee' => ['name' => $payee?->seller_name ?? $payee?->name, 'email' => $payee?->email, 'phone' => $payee?->phone, 'store_name' => $payee instanceof Seller ? $payee->store_name : null], 'payee_type' => $row->seller_id ? 'seller' : 'reseller']; }
 }
