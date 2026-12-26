@@ -455,6 +455,7 @@ class StoreProductController extends Controller
             'available_quantity' => $availableQuantity,
             'in_stock' => $availableQuantity > 0,
             'variations' => $variations,
+            'bundles_only' => (bool) $product->bundles_only,
             'bundles' => $product->bundles->map(fn ($bundle) => [
                 'id' => $bundle->id,
                 'label' => $bundle->label,
@@ -559,7 +560,7 @@ class StoreProductController extends Controller
             'gallery',
             'main_photos',
             'main_videos',
-            'compare_at_price', 'option_groups', 'size_chart_id', 'audience', 'color', 'videos', 'weight_kg',
+            'compare_at_price', 'option_groups', 'size_chart_id', 'audience', 'color', 'bundles_only', 'videos', 'weight_kg',
             'default_selling_price',
             'homepage_trending', 'homepage_new_arrival', 'homepage_featured', 'homepage_sort_order',
         ])->selectSub($this->productAvailableQtySubquery(), 'available_quantity');

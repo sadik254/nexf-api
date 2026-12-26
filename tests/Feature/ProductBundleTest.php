@@ -21,6 +21,32 @@ class ProductBundleTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_combo_only_is_enforced_for_shoppers_but_not_console_orders(): void
+    {
+        $this->mock(\App\Services\TurnstileService::class)->shouldReceive('assertHuman')->zeroOrMoreTimes();
+        $product = $this->simpleProduct();
+        $product->update(['bundles_only' => true, 'default_selling_price' => 100]);
+        ProductLot::create(['product_id' => $product->id, 'lot_number' => 'ONLY-LOT', 'buying_price' => 30, 'selling_price' => 100, 'quantity' => 20, 'quantity_remaining' => 20]);
+        $payment = PaymentMethod::create(['name' => 'COD', 'code' => 'cod', 'is_active' => true]);
+        $shipping = ShippingMethod::create(['name' => 'Outside Dhaka', 'code' => 'outside_dhaka', 'charge' => 20, 'currency' => 'BDT', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'only-combos@example.test', 'phone' => '01700000000', 'password' => 'password123']);
+        $data = ['items' => [['product_id' => $product->id, 'quantity' => 1]], 'payment_method_id' => $payment->id, 'shipping_method_id' => $shipping->id, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka'];
+        $token = $customer->createToken('customer', ['customer:basic'])->plainTextToken;
+        $this->withToken($token)->postJson('/api/customers/orders/preview', $data)->assertOk();
+        app(ProductBundleService::class)->replace($product, [['label' => 'Two', 'mode' => 'fixed', 'size' => 2, 'price' => 150, 'items' => [['quantity' => 2]]]]);
+        $bundle = $product->bundles()->firstOrFail();
+        $this->withToken($token)->postJson('/api/customers/orders', $data)->assertUnprocessable()->assertJsonValidationErrors('items.0');
+        $this->postJson('/api/guest/orders', $data)->assertUnprocessable()->assertJsonValidationErrors('items.0');
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'only-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $this->withToken($admin->createToken('admin', ['admin'])->plainTextToken)->postJson('/api/admin/orders/preview', $data)->assertOk();
+        $data['items'][0]['bundle_id'] = $bundle->id;
+        $this->withToken($token)->postJson('/api/customers/orders', $data)->assertCreated();
+        $this->getJson('/api/store/products/'.$product->slug)->assertOk()->assertJsonPath('bundles_only', true)->assertJsonPath('bundles.0.price', '150.00');
+        $product->bundles()->delete();
+        unset($data['items'][0]['bundle_id']);
+        $this->withToken($token)->postJson('/api/customers/orders/preview', $data)->assertOk();
+    }
+
     public function test_fixed_simple_bundle_is_saved_and_resolved(): void
     {
         $product = $this->simpleProduct();

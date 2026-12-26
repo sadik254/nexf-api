@@ -1772,6 +1772,10 @@ class OrderController extends Controller
                     ]);
                 }
 
+                if (! $isAdminOrder && $product->bundles_only && empty($itemData['bundle_id']) && $product->bundles()->exists()) {
+                    throw ValidationException::withMessages(["items.{$lineIndex}" => ['This product is sold only as a combo. Remove it and pick a combo.']]);
+                }
+
                 $quantity = (int) $itemData['quantity'];
                 $variation = null;
                 $bundle = $preview['items'][$lineIndex]['bundle'] ?? null;

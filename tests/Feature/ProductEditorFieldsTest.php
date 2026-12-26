@@ -17,6 +17,30 @@ class ProductEditorFieldsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_combo_only_flag_persists_on_create_update_and_public_lists(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'combo-flag@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $category = ProductCategory::create(['name' => 'Combos', 'slug' => 'combo-flag-category']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $id = $this->withToken($token)->postJson('/api/admin/products', ['name' => 'Combo flag product', 'category_id' => $category->id, 'product_type' => 'simple', 'status' => 'active', 'bundles_only' => '1'])
+            ->assertCreated()->assertJsonPath('product.bundles_only', true)->json('product.id');
+        $this->withToken($token)->postJson("/api/admin/products/{$id}", ['name' => 'Combo flag product'])->assertOk()->assertJsonPath('product.bundles_only', true);
+        $this->getJson('/api/store/products?search=Combo%20flag%20product')->assertOk()->assertJsonPath('data.0.bundles_only', true);
+        $this->withToken($token)->postJson("/api/admin/products/{$id}", ['bundles_only' => '0'])->assertOk()->assertJsonPath('product.bundles_only', false);
+        $this->assertDatabaseHas('audit_logs', ['subject_type' => 'product', 'subject_id' => $id]);
+        $changes = \App\Models\AuditLog::where('subject_type', 'product')->where('subject_id', $id)->latest('id')->firstOrFail()->changes;
+        $this->assertContains(['label' => 'Sell only as combos', 'from' => 'On', 'to' => 'Off'], $changes);
+    }
+
+    public function test_store_owner_can_set_and_clear_combo_only(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'combo-owner@example.test', 'store_name' => 'Combo Store', 'store_slug' => 'combo-owner', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $category = ProductCategory::create(['name' => 'Combos', 'slug' => 'combo-owner-category']);
+        $token = $seller->createToken('test', ['seller'])->plainTextToken;
+        $id = $this->withToken($token)->postJson('/api/seller/products', ['name' => 'Store combo item', 'category_id' => $category->id, 'product_type' => 'simple', 'status' => 'active', 'bundles_only' => 1])->assertCreated()->assertJsonPath('product.bundles_only', true)->json('product.id');
+        $this->withToken($token)->postJson("/api/seller/products/{$id}", ['bundles_only' => 0])->assertOk()->assertJsonPath('product.bundles_only', false);
+    }
+
     public function test_product_editor_fields_are_cast_and_persisted(): void
     {
         $product = new Product();

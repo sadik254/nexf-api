@@ -39,6 +39,9 @@ class CheckoutService
             }
             $quantity = (int) $itemData['quantity'];
             $stockRequest = !empty($data['stock_request']);
+            if (empty($data['staff_order']) && $product->bundles_only && empty($itemData['bundle_id']) && $product->bundles()->exists()) {
+                throw ValidationException::withMessages(["items.{$index}" => ['This product is sold only as a combo. Remove it and pick a combo.']]);
+            }
             $resolvedBundle = $this->bundles->resolve($product, $itemData, false, "items.{$index}");
             if ($resolvedBundle) {
                 $variation = null;

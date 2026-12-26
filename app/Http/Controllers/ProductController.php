@@ -255,6 +255,7 @@ class ProductController extends Controller
             'bundles.*.items.*.attributes' => ['nullable', 'array'],
             'bundles.*.items.*.quantity' => ['required_with:bundles.*.items', 'integer', 'min:1'],
             'clear_bundles' => ['sometimes', 'boolean'],
+            'bundles_only' => ['sometimes', 'boolean'],
         ]);
 
         $data = $this->normalizeSpecifications($data);
@@ -331,6 +332,7 @@ class ProductController extends Controller
                 'specifications' => $data['specifications'] ?? null,
                 'specification_tables' => $data['specification_tables'] ?? null,
                 'product_type' => $data['product_type'],
+                'bundles_only' => $data['bundles_only'] ?? false,
                 'option_groups' => $data['option_groups'] ?? null,
                 'status' => $data['status'] ?? 'draft',
                 'thumbnail' => $thumbnailUrl,
@@ -492,6 +494,7 @@ class ProductController extends Controller
             'bundles.*.items.*.attributes' => ['nullable', 'array'],
             'bundles.*.items.*.quantity' => ['required_with:bundles.*.items', 'integer', 'min:1'],
             'clear_bundles' => ['sometimes', 'boolean'],
+            'bundles_only' => ['sometimes', 'boolean'],
         ]);
 
         if (array_key_exists('seller_id', $data) && (!$request->user() instanceof Admin || ! $this->mayAssignProductOwner($request->user(), $data['seller_id']))) {
@@ -596,6 +599,7 @@ class ProductController extends Controller
             'specifications' => array_key_exists('specifications', $data) ? $data['specifications'] : $product->specifications,
             'specification_tables' => array_key_exists('specification_tables', $data) ? $data['specification_tables'] : $product->specification_tables,
             'product_type' => $data['product_type'] ?? $product->product_type,
+            'bundles_only' => $data['bundles_only'] ?? $product->bundles_only,
             'option_groups' => array_key_exists('option_groups', $data) ? $data['option_groups'] : $product->option_groups,
             'status' => $data['status'] ?? $product->status,
             'thumbnail' => $thumbnailUrl,
