@@ -165,6 +165,7 @@ class SellerController extends Controller
                     $data['email_verified_at'] = null;
                     $locked->tokens()->delete();
                 }
+                app(\App\Services\StoreSkuRenameService::class)->rename($locked->id, $locked->sku_prefix, $data['sku_prefix']);
                 $locked->fill($data)->save();
                 return $locked;
             }
