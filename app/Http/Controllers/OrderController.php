@@ -420,10 +420,10 @@ class OrderController extends Controller
     }
 
     /** Adds each line's own store identity; parcel names are deliberately not used. */
-    private function withLineStores(Order $order, ?Store $houseStore = null): Order
+    private function withLineStores(Order $order, ?Store $houseStore = null, bool $houseStoreLoaded = false): Order
     {
         $order->loadMissing('items.seller:id,store_name,store_slug');
-        $houseStore ??= Store::primary();
+        if (! $houseStoreLoaded) $houseStore ??= Store::primary();
         foreach ($order->items as $item) {
             $item->setAttribute('store_name', $item->seller_id === null ? ($houseStore?->name ?? config('app.name')) : $item->seller?->store_name);
             $item->setAttribute('store_slug', $item->seller_id === null ? 'admin' : $item->seller?->store_slug);
@@ -2427,7 +2427,7 @@ class OrderController extends Controller
         $page->getCollection()->loadMissing('items.seller:id,store_name,store_slug');
         $houseStore = Store::primary();
         $page->getCollection()->each(function (Order $order) use ($houseStore, $request): void {
-            $this->withLineStores($order, $houseStore);
+            $this->withLineStores($order, $houseStore, true);
             $this->redactOrderCosts($order, $request);
         });
         $result = $page->toArray();
