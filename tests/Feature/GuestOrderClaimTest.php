@@ -30,6 +30,7 @@ class GuestOrderClaimTest extends TestCase
 
     public function test_email_verification_claims_matching_guest_orders_and_makes_them_visible_to_the_customer(): void
     {
+        \Illuminate\Support\Facades\Mail::fake();
         $customer = $this->customer('claim@example.test', '+8801712345678', false);
         $matching = $this->guestOrder('01712345678', 'CLAIM-ME');
         $different = $this->guestOrder('01700000000', 'LEAVE-ME');
@@ -49,6 +50,7 @@ class GuestOrderClaimTest extends TestCase
             ->assertJsonPath('claimed_orders', 1);
 
         $this->assertSame($customer->id, $matching->fresh()->customer_id);
+        \Illuminate\Support\Facades\Mail::assertNotSent(\App\Mail\CustomerWelcomeMail::class);
         $this->assertFalse($matching->fresh()->is_guest);
         $this->assertNull($different->fresh()->customer_id);
         $this->assertSame($otherCustomer->id, $alreadyOwned->fresh()->customer_id);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Mail\CustomerVerificationCodeMail;
+use App\Mail\CustomerWelcomeMail;
 use App\Models\Customer;
 use App\Models\Admin;
 use App\Models\Order;
@@ -18,6 +19,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
 
 class CustomerController extends Controller
 {
@@ -284,6 +286,17 @@ class CustomerController extends Controller
                 ->whereNull('customer_id')->where('is_guest', true)->where('shipping_phone', $phone)
                 ->update(['customer_id' => $customer->id, 'is_guest' => false]);
             $code->forceFill(['used_at' => now(), 'customer_id' => $customer->id])->save();
+            if ($pending) {
+                $name = $customer->name;
+                $customerId = $customer->id;
+                DB::afterCommit(function () use ($email, $name, $claimed, $customerId): void {
+                    try {
+                        Mail::to($email)->send(new CustomerWelcomeMail($name, $claimed));
+                    } catch (\Throwable $exception) {
+                        Log::warning('Customer welcome email failed', ['customer_id' => $customerId, 'error' => $exception->getMessage()]);
+                    }
+                });
+            }
             return $claimed;
         });
 
