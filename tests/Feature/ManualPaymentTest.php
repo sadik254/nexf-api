@@ -250,6 +250,29 @@ class ManualPaymentTest extends TestCase
         $this->assertSame('admin', $order->fresh()->cancelled_by);
     }
 
+    public function test_a_payment_submitted_before_cancellation_can_still_be_rejected(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'reject-cancelled@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $method = PaymentMethod::where('code', 'bkash')->firstOrFail();
+        $order = $this->order($method, 'bkash');
+        $order->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'customer', 'payment_sender' => '01700000000', 'payment_submitted_at' => now()]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/payment/reject")
+            ->assertOk()->assertJsonPath('order.status', 'cancelled');
+        $this->assertNotNull($order->fresh()->payment_rejected_at);
+        $this->assertSame('customer', $order->fresh()->cancelled_by);
+    }
+
+    public function test_admin_can_record_payment_after_cancellation_without_reopening_order(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'paid-cancelled@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $order = $this->order(PaymentMethod::where('code', 'bkash')->firstOrFail(), 'bkash');
+        $order->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'customer']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}", ['paid_amount' => 100, 'payment_sender' => '01712345678', 'payment_reference' => 'TX-1'])
+            ->assertOk()->assertJsonPath('order.status', 'cancelled')->assertJsonPath('order.payment_sender', '01712345678');
+        $this->assertEquals(100, $order->fresh()->paid_amount);
+        $this->assertDatabaseHas('audit_logs', ['actor_id' => $admin->id, 'action' => 'payment.confirmed', 'subject_id' => $order->id]);
+    }
+
     private function order(PaymentMethod $method, string $code): Order
     {
         return Order::create([

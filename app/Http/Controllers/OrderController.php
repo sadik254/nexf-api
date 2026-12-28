@@ -103,7 +103,9 @@ class OrderController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json($this->redactOrderCosts($this->withLineStores($order->load(['items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon'])), $request));
+        $order = $this->redactOrderCosts($this->withLineStores($order->load(['items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon'])), $request);
+        app(\App\Services\OrderSalePresentationService::class)->attach(collect([$order]));
+        return response()->json($order);
     }
 
     public function previewAdmin(Request $request): JsonResponse
@@ -138,6 +140,7 @@ class OrderController extends Controller
         /** @var Customer $customer */
         $customer = $request->user();
         $data = $request->validate($this->checkoutRules());
+        $data['collect_previous_balance'] = true;
         $preview = $this->checkout->preview($customer, $data + ['ip_address' => $request->ip()]);
 
         return $this->checkoutPreviewResponse($preview);
@@ -195,6 +198,7 @@ class OrderController extends Controller
             'wallet_amount' => $preview['wallet_amount'] ?? 0,
             'wallet_reward_amount' => $preview['wallet_reward_amount'] ?? 0,
             'wallet_withdrawable_amount' => $preview['wallet_withdrawable_amount'] ?? 0,
+            'previous_balance' => $preview['previous_balance'] ?? 0,
             'payable' => $preview['payable'] ?? $preview['total'],
         ]);
     }
@@ -222,7 +226,7 @@ class OrderController extends Controller
         }
 
         $query = Order::query()
-            ->with(['customer', 'items', 'storeGroups', 'createdBy:id,name,role'])
+            ->with(['customer', 'items', 'storeGroups', 'refundParcels', 'createdBy:id,name,role'])
             ->latest();
         if ($request->user()->isHouseStaff()) {
             $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf'));
@@ -241,7 +245,10 @@ class OrderController extends Controller
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
 
-        return response()->json($this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role']))), $request));
+        $order = $this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'refundParcels', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role']))), $request);
+        $order->setAttribute('refund_parcels', $order->refundParcels->map(fn ($part) => ['group_id' => $part->store_group_id, 'amount' => (float) $part->amount])->all());
+        app(\App\Services\OrderSalePresentationService::class)->attach(collect([$order]));
+        return response()->json($order);
     }
 
     public function indexSellerOrdersForSuperAdmin(Request $request, Seller $seller): JsonResponse
@@ -264,7 +271,9 @@ class OrderController extends Controller
             return response()->json(['message' => 'Order does not contain items from this seller.'], 404);
         }
 
-        return response()->json($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id), 'paymentMethod', 'shippingMethod', 'coupon']))));
+        $order = $this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id), 'paymentMethod', 'shippingMethod', 'coupon'])));
+        app(\App\Services\OrderSalePresentationService::class)->attach(collect([$order]));
+        return response()->json($order);
     }
 
     public function cancelSellerOrderForSuperAdmin(Request $request, Seller $seller, Order $order): JsonResponse
@@ -318,6 +327,7 @@ class OrderController extends Controller
             'storeGroups' => $this->sellerGroups($seller->id),
             'shippingMethod',
         ])), $request);
+        app(\App\Services\OrderSalePresentationService::class)->attach(collect([$scopedOrder]));
         $view = $this->sellerView($scopedOrder->toArray(), $seller->id);
         $view['customer_history'] = $this->customerHistory($order);
 
@@ -345,10 +355,13 @@ class OrderController extends Controller
 
         $response = $this->store($request);
         if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300) {
-            $order = Order::query()->find(data_get($response->getData(true), 'order.id'));
+            $payload = $response->getData(true);
+            $order = Order::query()->find(data_get($payload, 'order.id'));
             if ($order) {
                 $this->auditCreatedOrder($request, $order);
             }
+            foreach (['refunded_at', 'refunded_amount', 'refunded_to', 'refunded_method', 'refunded_number', 'refunded_reference', 'refund_ownership_verified', 'refund_requires_manual'] as $field) unset($payload['order'][$field]);
+            $response->setData($payload);
         }
 
         return $response;
@@ -389,6 +402,7 @@ class OrderController extends Controller
      */
     private function sellerView(array $order, int $sellerId): array
     {
+        foreach (['refunded_at', 'refunded_amount', 'refunded_to', 'refunded_method', 'refunded_number', 'refunded_reference', 'refund_ownership_verified', 'refund_requires_manual'] as $field) unset($order[$field]);
         $items = collect($order['items'] ?? []);
         $sellerSubtotal = round($items->sum(fn (array $item) => (float) $item['line_subtotal']), 2);
         $storeGroup = collect($order['store_groups'] ?? [])->first(fn (array $group) => (int) ($group['seller_id'] ?? 0) === $sellerId);
@@ -456,11 +470,12 @@ class OrderController extends Controller
                         ->orWhere('shipping_phone', '+88'.$phone)
                         ->orWhere('shipping_phone', '88'.$phone);
                 }
-            })->get(['status']);
+            })->withExists(['storeGroups as was_not_received' => fn ($groups) => $groups->where('delivery_result', 'not_received')])->get(['id', 'status']);
         $received = $orders->whereIn('status', ['delivered', 'completed'])->count();
-        $failed = $orders->whereIn('status', ['cancelled', 'refused'])->count();
+        $failed = $orders->where('was_not_received', true)->count();
 
-        return ['orders' => $orders->count(), 'received' => $received, 'failed' => $failed, 'pending' => $orders->count() - $received - $failed];
+        $pending = $orders->whereNotIn('status', ['delivered', 'completed', 'cancelled', 'refused'])->where('was_not_received', false)->count();
+        return ['orders' => $orders->count(), 'received' => $received, 'failed' => $failed, 'pending' => $pending];
     }
 
     private function normalizedHistoryPhone(?string $phone): ?string
@@ -520,6 +535,7 @@ class OrderController extends Controller
             unset($data['status']);
             DB::transaction(function () use ($order): void {
                 $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                $this->guardRefundedStatusChange($locked);
                 $items = $locked->items()->lockForUpdate()->get();
                 $liveItems = $items->reject(fn (OrderItem $item) => $item->fulfillment_status === 'cancelled');
                 if ($liveItems->isEmpty() || $liveItems->every(fn (OrderItem $item) => $item->fulfillment_status === 'pending')) {
@@ -543,6 +559,7 @@ class OrderController extends Controller
             unset($data['packed']);
             DB::transaction(function () use ($order, $packed): void {
                 $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                $this->guardRefundedStatusChange($locked);
                 if ($locked->storeGroups()->exists() && $locked->items()->whereNull('store_group_id')->exists()) {
                     $this->subOrders->sync($locked);
                 }
@@ -572,9 +589,21 @@ class OrderController extends Controller
                 $this->refreshOrderStatus($locked);
             });
         }
-        $wasHeldFromSeller = $order->isHeldFromSeller();
-        $order->update($data);
-        $freshOrder = $order->fresh();
+        $wasHeldFromSeller = false;
+        $freshOrder = DB::transaction(function () use ($order, $data, &$wasHeldFromSeller) {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if (array_key_exists('paid_amount', $data)) {
+                $returns = (float) \App\Models\ReturnRequest::query()->where('order_id', $locked->id)->where('status', 'refunded')->sum('refund_amount');
+                $alreadyReturned = $locked->credited_amount + (float) $locked->refunded_amount + $returns;
+                if (round((float) ($data['paid_amount'] ?? 0) + (float) $locked->wallet_amount, 2) < round($alreadyReturned, 2)) {
+                    throw ValidationException::withMessages(['paid_amount' => ['The payment cannot be lower than the amount already refunded.']]);
+                }
+            }
+            $wasHeldFromSeller = $locked->isHeldFromSeller();
+            $locked->update($data);
+            app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($locked);
+            return $locked->fresh();
+        }, 3);
         if ($wasHeldFromSeller && ! $freshOrder->isHeldFromSeller()) {
             $this->notifications->manualPaymentReceived($freshOrder->load(['items.seller']));
         }
@@ -603,6 +632,7 @@ class OrderController extends Controller
 
         $updated = DB::transaction(function () use ($order, $data, $actor) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->guardRefundedStatusChange($lockedOrder);
             if ($lockedOrder->storeGroups()->doesntExist() && $lockedOrder->items()->whereNull('store_group_id')->exists()) {
                 $this->subOrders->sync($lockedOrder);
             }
@@ -630,12 +660,14 @@ class OrderController extends Controller
                 foreach ($items as $item) {
                     // Cancellation restocks cancelled lines. A shipped line became
                     // return_pending without a restock, so it is not consumed twice.
-                    if ($restoringCancelledOrder && $item->fulfillment_status === 'cancelled' && ! $item->awaiting_stock) {
+                    if ($restoringCancelledOrder && $item->fulfillment_status === 'cancelled' && ! $item->awaiting_stock && ! $item->courier_cancelled) {
                         $this->retakeCancelledStock($item, $actor);
                     }
                     $this->setAdminOverrideItemStatus($item, $target);
+                    if ($item->courier_cancelled) $item->update(['courier_cancelled' => false]);
                 }
 
+                $group->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
                 $this->clearOverrideCourierData($group, $items, $target);
                 $this->subOrders->refreshStatus($group->fresh());
             }
@@ -652,11 +684,18 @@ class OrderController extends Controller
             $this->refreshOrderStatus($lockedOrder);
 
             return $lockedOrder->fresh()->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
-        });
+        }, 3);
 
         $this->notifications->statusChanged($updated);
 
         return response()->json(['order' => $updated]);
+    }
+
+    private function guardRefundedStatusChange(Order $order): void
+    {
+        if ($order->refunded_at !== null) {
+            throw ValidationException::withMessages(['status' => ['Clear the refund before changing the order status.']]);
+        }
     }
 
     private function setAdminOverrideItemStatus(OrderItem $item, string $status): void
@@ -779,10 +818,12 @@ class OrderController extends Controller
 
         $customer = ! empty($data['customer_id']) ? Customer::findOrFail($data['customer_id']) : null;
         $isGuestOrder = empty($data['customer_id']) || (bool) ($data['guest'] ?? false);
+        $matchedGuestAccount = false;
         if ($isGuestOrder && $request->user() instanceof Admin) {
             if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], null, false)) {
                 $customer = $matchedCustomer;
                 $isGuestOrder = false;
+                $matchedGuestAccount = true;
             }
         }
         $data['ip_address'] = $request->ip();
@@ -790,8 +831,11 @@ class OrderController extends Controller
         $actor = $request->attributes->get('seller_staff') ?? $request->user();
         $data['staff_order'] = true;
 
-        $updated = DB::transaction(function () use ($order, $data, $customer, $actor, $isGuestOrder) {
+        $updated = DB::transaction(function () use ($order, $data, $customer, $actor, $isGuestOrder, $matchedGuestAccount) {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($locked->refunded_at !== null) {
+                throw ValidationException::withMessages(['order' => ['Clear the refund before replacing the order lines.']]);
+            }
 
             // NEXF edits only the parcels it ships. Parcels stores ship
             // themselves keep their lines, state, courier details, discount and
@@ -888,6 +932,8 @@ class OrderController extends Controller
             $keptCoupon = $coupon ? null : $keptRedemptions->first();
             $locked->fill([
                 'customer_id' => $customer?->id, 'reseller_id' => $customer?->reseller_id,
+                'claimed_at' => $matchedGuestAccount ? ($locked->claimed_at ?? now()) : $locked->claimed_at,
+                'refund_ownership_verified' => (int) $locked->customer_id === (int) $customer?->id && $customer !== null ? $locked->refund_ownership_verified : false,
                 'is_guest' => $isGuestOrder,
                 'payment_method_id' => $paymentMethod->id, 'payment_method_code' => $paymentMethod->code, 'payment_method_name' => $paymentMethod->name,
                 'shipping_method_id' => $shippingMethod->id, 'shipping_method_code' => $shippingMethod->code, 'shipping_method_name' => $shippingMethod->name,
@@ -930,13 +976,26 @@ class OrderController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
-
-        if (in_array($order->status, ['pending', 'confirmed'], true)) {
-            $order = $this->cancelOrder($order, $request->user(), 'admin');
-            $this->notifications->cancelled($order);
-        }
-
-        $order->delete();
+        $cancelledOrder = null;
+        DB::transaction(function () use ($request, $order, &$cancelledOrder): void {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($locked->payment_submitted_at && ! $locked->payment_received_at && ! $locked->payment_rejected_at) {
+                throw ValidationException::withMessages(['order' => ['Review the submitted payment before deleting this order.']]);
+            }
+            $paid = (float) $locked->wallet_amount + (($locked->payment_received_at || $locked->payment_status === 'paid') ? (float) $locked->paid_amount : 0);
+            $ledger = $locked->walletTransactions()->whereIn('kind', ['cancellation_credit', 'cancellation_reversal'])->get();
+            $credits = max(0, (float) $ledger->where('type', 'credit')->sum('amount') - (float) $ledger->where('type', 'debit')->sum('amount'));
+            $returns = (float) \App\Models\ReturnRequest::query()->where('order_id', $locked->id)->where('status', 'refunded')->sum('refund_amount');
+            if (round($paid - $credits - $returns - (float) $locked->refunded_amount, 2) > 0) {
+                throw ValidationException::withMessages(['order' => ['Refund the remaining prepaid amount before deleting this order.']]);
+            }
+            if (in_array($locked->status, ['pending', 'confirmed'], true)) {
+                $locked = $this->cancelOrder($locked, $request->user(), 'admin');
+                $cancelledOrder = $locked;
+            }
+            $locked->delete();
+        });
+        if ($cancelledOrder) $this->notifications->cancelled($cancelledOrder);
 
         return response()->json(['message' => 'Order removed from the admin console.']);
     }
@@ -993,6 +1052,7 @@ class OrderController extends Controller
         }
         $result = DB::transaction(function () use ($order, $item, $request) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->guardRefundedStatusChange($lockedOrder);
             $lockedItem = OrderItem::query()->lockForUpdate()->findOrFail($item->id);
             if ($lockedItem->fulfillment_status !== 'return_pending') {
                 throw ValidationException::withMessages(['status' => ['Only items awaiting return reconciliation can be reconciled.']]);
@@ -1052,7 +1112,11 @@ class OrderController extends Controller
             return response()->json(['message' => 'All selected parcels must be packed and not already shipped.'], 422);
         }
 
-        [$successful, $failed] = DB::transaction(fn () => $this->bookGroups($groups));
+        [$successful, $failed] = DB::transaction(function () use ($groups) {
+            $orders = Order::query()->whereIn('id', $groups->pluck('order_id')->unique())->orderBy('id')->lockForUpdate()->get();
+            foreach ($orders as $order) $this->guardRefundedStatusChange($order);
+            return $this->bookGroups($groups);
+        });
         $itemIds = fn (array $ids) => OrderItem::query()->whereIn('store_group_id', $ids)->where('fulfillment_status', '!=', 'cancelled')->pluck('id')->values();
 
         return response()->json([
@@ -1140,6 +1204,7 @@ class OrderController extends Controller
     {
         return DB::transaction(function () use ($order, $actor, $cancelledBy, $extra) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->guardRefundedStatusChange($lockedOrder);
 
             if ($lockedOrder->status === 'cancelled') {
                 throw ValidationException::withMessages([
@@ -1150,6 +1215,7 @@ class OrderController extends Controller
             $this->cancelLines($lockedOrder->items, $actor);
             foreach ($lockedOrder->storeGroups()->get() as $group) {
                 $this->subOrders->refreshStatus($group);
+                $group->update(['cancelled_by' => $cancelledBy, 'cancelled_at' => now(), 'delivery_result' => null, 'delivery_result_at' => null]);
             }
 
             $lockedOrder->update(array_merge([
@@ -1157,10 +1223,12 @@ class OrderController extends Controller
                 'cancelled_at' => now(),
                 'cancelled_by' => $cancelledBy,
             ], $extra));
+            app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
             app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
+            app(WalletRewardService::class)->reconcileCashback($lockedOrder);
 
             return $lockedOrder->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
-        });
+        }, 3);
     }
 
     /**
@@ -1205,6 +1273,7 @@ class OrderController extends Controller
         $closed = false;
         $order = DB::transaction(function () use ($order, $group, $actor, &$closed) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->guardRefundedStatusChange($lockedOrder);
             if ($lockedOrder->status === 'cancelled') {
                 throw ValidationException::withMessages(['order' => ['Order has already been cancelled.']]);
             }
@@ -1213,10 +1282,13 @@ class OrderController extends Controller
             $items = $parcel->items()->lockForUpdate()->get();
             $this->cancelLines($items, $actor);
             $this->subOrders->refreshStatus($parcel->fresh());
+            $parcel->update(['cancelled_by' => 'seller', 'cancelled_at' => now(), 'delivery_result' => null, 'delivery_result_at' => null]);
 
             if (! $lockedOrder->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned', 'return_pending'])->exists()) {
                 $lockedOrder->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'seller']);
+                app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
                 app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
+                app(WalletRewardService::class)->reconcileCashback($lockedOrder);
                 $closed = true;
             } else {
                 app(WalletLedgerService::class)->parcelCancellationCredit($lockedOrder, $parcel->fresh());
@@ -1224,7 +1296,7 @@ class OrderController extends Controller
             }
 
             return $lockedOrder;
-        });
+        }, 3);
 
         if ($closed) {
             $this->notifications->cancelled($order);
@@ -1393,10 +1465,14 @@ class OrderController extends Controller
         $actor = $request->attributes->get('seller_staff') ?? $request->user();
         $order = DB::transaction(function () use ($order, $group, $only, $data, $actor, $sellerId) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->guardRefundedStatusChange($lockedOrder);
             if ($lockedOrder->status === 'cancelled') {
                 throw ValidationException::withMessages(['order' => ['Cancelled orders cannot be fulfilled.']]);
             }
             $lockedGroup = OrderStoreGroup::query()->lockForUpdate()->findOrFail($group->id);
+            if ($lockedGroup->delivery_result !== null) {
+                $lockedGroup->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null]);
+            }
             $items = $lockedGroup->items()->where('fulfillment_status', '!=', 'cancelled')->lockForUpdate()->get();
             // A step back (packed → confirmed, or back to pending) while nothing is booked or shipped.
             $ladder = ['pending', 'confirmed', 'packed', 'shipped', 'delivered'];
@@ -1510,7 +1586,7 @@ class OrderController extends Controller
             $this->refreshOrderStatus($lockedOrder);
 
             return $lockedOrder->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
-        });
+        }, $data['status'] === 'delivered' ? 3 : 1);
 
         $this->notifications->statusChanged($order);
 
@@ -1573,7 +1649,7 @@ class OrderController extends Controller
         $item->update(['lot_allocations' => $result['allocations'], 'unit_buying_price' => round($cost / max(1, $quantity), 2), 'line_cost' => $cost, 'line_profit' => round($revenue - $cost, 2), 'awaiting_stock' => false]);
     }
 
-    public function refreshOrderStatus(Order $order): void
+    public function refreshOrderStatus(Order $order, bool $reconcileWallet = true): void
     {
         foreach ($order->storeGroups()->get() as $group) {
             $this->subOrders->refreshStatus($group);
@@ -1583,8 +1659,22 @@ class OrderController extends Controller
             return;
         }
 
+        // Reward reconciliation may touch the buyer and referrer. Lock both in
+        // the same order so concurrent deliveries cannot invert wallet locks.
+        if (DB::transactionLevel() > 0 && $order->customer_id) {
+            $referrerId = Customer::query()->whereKey($order->customer_id)->value('referred_by_customer_id');
+            $customerIds = array_values(array_unique(array_filter([(int) $order->customer_id, $referrerId ? (int) $referrerId : null])));
+            sort($customerIds);
+            Customer::query()->whereIn('id', $customerIds)->orderBy('id')->lockForUpdate()->get();
+        }
+
         if ($statuses->every(fn (string $status) => in_array($status, ['returned', 'cancelled'], true))) {
             $order->update(['status' => 'cancelled', 'cancelled_at' => $order->cancelled_at ?? now(), 'cancelled_by' => $order->cancelled_by ?? 'system']);
+            if ($reconcileWallet) {
+                app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($order->fresh());
+                app(WalletRewardService::class)->reconcileCashback($order->fresh());
+                app(\App\Services\ReferralRewardRecoveryService::class)->reconcile($order->fresh());
+            }
 
             return;
         }
@@ -1597,8 +1687,14 @@ class OrderController extends Controller
             'status' => $lowest,
             'packed_at' => $allPackedOrFurther ? ($order->packed_at ?? now()) : null,
         ]);
+        if (! $reconcileWallet) return;
         if (in_array($lowest, ['delivered', 'completed'], true)) {
+            app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($order->fresh());
             app(WalletRewardService::class)->orderDelivered($order->fresh());
+            app(\App\Services\ReferralRewardRecoveryService::class)->reconcile($order->fresh());
+        } else {
+            app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($order->fresh());
+            app(WalletRewardService::class)->reconcileCashback($order->fresh());
         }
     }
 
@@ -1639,15 +1735,18 @@ class OrderController extends Controller
 
         // Public checkout has to prove both phone and email. Console-created
         // guest orders can use a uniquely matching verified account phone.
+        $matchedGuestAccount = false;
         if ($isGuestCheckout) {
             if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], $data['shipping_email'] ?? null, true)) {
                 $customer = $matchedCustomer;
                 $isGuestOrder = false;
+                $matchedGuestAccount = true;
             }
         } elseif ($isAdminOrder && $isGuestOrder && $actor instanceof Admin) {
             if ($matchedCustomer = $this->verifiedGuestAccount($data['shipping_phone'], null, false)) {
                 $customer = $matchedCustomer;
                 $isGuestOrder = false;
+                $matchedGuestAccount = true;
             }
         }
 
@@ -1673,10 +1772,15 @@ class OrderController extends Controller
         // Uses the same validation, availability, and pricing rules as checkout preview.
         $data['ip_address'] = $request->ip();
         $data['staff_order'] = $isAdminOrder || $actor instanceof Seller;
+        $data['collect_previous_balance'] = ! $isAdminOrder && ! $isGuestCheckout && $customer instanceof Customer;
         $preview = $this->checkout->preview($customer, $data);
 
         $forceIndividualSellerId = $request->attributes->get('force_individual_seller_shipping');
-        $order = DB::transaction(function () use ($customer, $actor, $isGuestOrder, $isAdminOrder, $data, $preview, $exchangeReturn, $forceIndividualSellerId) {
+        $order = DB::transaction(function () use ($customer, $actor, $isGuestOrder, $isGuestCheckout, $isAdminOrder, $matchedGuestAccount, $data, $preview, $exchangeReturn, $forceIndividualSellerId) {
+            // Take the wallet owner lock before any consistent read starts the
+            // transaction snapshot; otherwise another checkout's reservation
+            // can be invisible after this request waits for that lock.
+            if ($customer instanceof Customer) Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
             $paymentMethod = PaymentMethod::query()->active()->find($data['payment_method_id']);
             if (! $paymentMethod) {
                 throw ValidationException::withMessages([
@@ -1690,8 +1794,13 @@ class OrderController extends Controller
             $walletAmount = 0.0;
             $walletRewardAmount = 0.0;
             $walletWithdrawableAmount = 0.0;
+            $previousBalance = 0.0;
+            if ($data['collect_previous_balance']) {
+                Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
+                $previousBalance = app(\App\Services\PreviousBalanceService::class)->availableToCollect($customer->id, true);
+            }
             if ($useWallet) {
-                if (! $customer) {
+                if (! $customer || $isGuestCheckout) {
                     throw ValidationException::withMessages(['payment_method_id' => ['NEXF Balance is available only to signed-in customers.']]);
                 }
                 Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
@@ -1699,7 +1808,7 @@ class OrderController extends Controller
                 if ($paymentMethod->code === 'wallet' && $buckets['total'] < (float) $preview['total']) {
                     throw ValidationException::withMessages(['payment_method_id' => ['Your NEXF Balance is not enough for this order.']]);
                 }
-                $walletAmount = min($buckets['total'], (float) $preview['total']);
+                $walletAmount = min(max(0, $buckets['total']), (float) $preview['total']);
                 $walletRewardAmount = min($buckets['reward'], $walletAmount);
                 $walletWithdrawableAmount = $walletAmount - $walletRewardAmount;
             }
@@ -1708,6 +1817,9 @@ class OrderController extends Controller
                 // The customer's order is always NEXF's; each store's part is numbered under it (NEXF-00024-SADK).
                 'order_number' => $this->generateOrderNumber($exchangeReturn ? 'EXC' : 'NEXF'),
                 'customer_id' => $customer?->id,
+                'claimed_at' => $matchedGuestAccount ? now() : null,
+                'refund_ownership_verified' => ! $isAdminOrder && ! $isGuestCheckout && $customer instanceof Customer,
+                'previous_balance' => $previousBalance,
                 'created_by_admin_id' => $actor instanceof Admin ? $actor->id : null,
                 'placed_in' => $isAdminOrder ? 'console' : 'web',
                 'reseller_id' => $customer?->reseller_id,
@@ -1716,7 +1828,7 @@ class OrderController extends Controller
                 'payment_method_id' => $paymentMethod->id,
                 'shipping_method_id' => $shippingMethod->id,
                 'status' => $exchangeReturn ? 'confirmed' : 'pending',
-                'payment_status' => ($exchangeReturn || $paymentMethod->code === 'wallet' || $walletAmount >= (float) $preview['total']) ? 'paid' : 'unpaid',
+                'payment_status' => ($exchangeReturn || (($paymentMethod->code === 'wallet' || $walletAmount >= (float) $preview['total']) && (float) ($preview['previous_balance'] ?? 0) <= 0)) ? 'paid' : 'unpaid',
                 'payment_method_code' => $exchangeReturn ? 'exchange' : $paymentMethod->code,
                 'payment_method_name' => $exchangeReturn ? 'Exchange - no charge' : $paymentMethod->name,
                 'shipping_method_code' => $exchangeReturn ? 'manual' : $shippingMethod->code,
@@ -1933,7 +2045,7 @@ class OrderController extends Controller
                 'wallet_amount' => min($walletAmount, $total),
                 'wallet_reward_amount' => min($walletRewardAmount, $total),
                 'wallet_withdrawable_amount' => min($walletWithdrawableAmount, max(0, $total - min($walletRewardAmount, $total))),
-                'payment_status' => $walletAmount >= $total ? 'paid' : $order->payment_status,
+                'payment_status' => $walletAmount >= $total && (float) ($order->previous_balance ?? 0) <= 0 ? 'paid' : $order->payment_status,
             ])->save();
 
             if ((float) $order->wallet_reward_amount > 0) {
@@ -2425,8 +2537,15 @@ class OrderController extends Controller
         }
         $page = $query->paginate($filters['per_page'] ?? 25);
         $page->getCollection()->loadMissing('items.seller:id,store_name,store_slug');
+        app(\App\Services\OrderSalePresentationService::class)->attach($page->getCollection());
+        $credited = \App\Models\CustomerWalletTransaction::query()->whereIn('order_id', $page->getCollection()->modelKeys())
+            ->whereIn('kind', ['cancellation_credit', 'cancellation_reversal'])
+            ->selectRaw("order_id, COALESCE(SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END), 0) AS total")
+            ->groupBy('order_id')->pluck('total', 'order_id');
         $houseStore = Store::primary();
-        $page->getCollection()->each(function (Order $order) use ($houseStore, $request): void {
+        $page->getCollection()->each(function (Order $order) use ($houseStore, $request, $credited): void {
+            $order->setAttribute('credited_amount', max(0, (float) ($credited[$order->id] ?? 0)));
+            if ($order->relationLoaded('refundParcels')) $order->setAttribute('refund_parcels', $order->refundParcels->map(fn ($part) => ['group_id' => $part->store_group_id, 'amount' => (float) $part->amount])->all());
             $this->withLineStores($order, $houseStore, true);
             $this->redactOrderCosts($order, $request);
         });

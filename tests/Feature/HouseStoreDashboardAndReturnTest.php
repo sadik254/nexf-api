@@ -45,6 +45,6 @@ class HouseStoreDashboardAndReturnTest extends TestCase
 
     private function order(string $number, ?int $customerId = null): Order
     {
-        return Order::create(['order_number' => $number, 'customer_id' => $customerId, 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        return Order::create(['order_number' => $number, 'customer_id' => $customerId, 'refund_ownership_verified' => $customerId !== null, 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
     }
 }

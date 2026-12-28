@@ -8,12 +8,13 @@ use App\Models\Order;
 use App\Models\OrderStoreGroup;
 use App\Models\ReturnRequest;
 use App\Models\Review;
+use Illuminate\Support\Facades\DB;
 
 class WalletLedgerService
 {
     public function cancellationCredit(Order $order): ?CustomerWalletTransaction
     {
-        if (! $order->customer_id) {
+        if ($order->refund_requires_manual !== false) {
             return null;
         }
         $reward = (float) ($order->wallet_reward_amount ?? 0);
@@ -23,6 +24,9 @@ class WalletLedgerService
             if ($reward <= 0 && $order->payment_method_code === 'wallet') {
                 $reward = (float) ($order->paid_amount ?: $order->total);
             }
+        }
+        if (in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at) {
+            $withdrawable += max(0, (float) $order->paid_amount);
         }
         // Parcels a store cancelled earlier already gave their share back.
         $reward = round($reward - $this->parcelCreditsIn($order, 'reward'), 2);
@@ -40,14 +44,20 @@ class WalletLedgerService
             return;
         }
 
-        CustomerWalletTransaction::query()
+        Customer::query()->whereKey($order->customer_id)->lockForUpdate()->firstOrFail();
+        $credits = CustomerWalletTransaction::query()
             ->where('customer_id', $order->customer_id)
             ->where('order_id', $order->id)
             ->where('kind', 'cancellation_credit')
             ->whereIn('source_key', ["order:{$order->id}:cancellation:reward", "order:{$order->id}:cancellation:withdrawable"])
             ->lockForUpdate()
-            ->get()
-            ->each(function (CustomerWalletTransaction $credit) use ($order): void {
+            ->get();
+        $reversedKeys = CustomerWalletTransaction::query()->whereIn('source_key', $credits->map(fn ($credit) => "{$credit->source_key}:reversal"))->pluck('source_key')->all();
+        $outstanding = $credits->reject(fn ($credit) => in_array("{$credit->source_key}:reversal", $reversedKeys, true));
+        if ((float) $outstanding->sum('amount') > max(0, app(WalletBalanceService::class)->balance($order->customer_id, true))) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['status' => ['The returned balance has already been spent; this order cannot be reopened.']]);
+        }
+        $outstanding->each(function (CustomerWalletTransaction $credit) use ($order): void {
                 CustomerWalletTransaction::firstOrCreate(
                     ['source_key' => "{$credit->source_key}:reversal"],
                     [
@@ -72,7 +82,7 @@ class WalletLedgerService
     public function parcelCancellationCredit(Order $order, OrderStoreGroup $group): ?CustomerWalletTransaction
     {
         $amount = round((float) $group->prepaid_amount, 2);
-        if ($amount <= 0 || ! $order->customer_id) {
+        if ($amount <= 0 || $order->refund_requires_manual !== false) {
             return null;
         }
         $manualPaid = in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at
@@ -130,7 +140,9 @@ class WalletLedgerService
 
     public function referralReward(Customer $customer, Order $order, float $amount): ?CustomerWalletTransaction
     {
-        return $this->credit($customer, $order, 'referral_reward', $amount, "Referral reward for order {$order->order_number}", "customer:{$order->customer_id}:referral", 'reward');
+        $existing = CustomerWalletTransaction::query()->where('customer_id', $customer->id)->where('order_id', $order->id)->where('kind', 'referral_reward')->where('type', 'credit')->first();
+        if ($existing) return $existing;
+        return $this->credit($customer, $order, 'referral_reward', $amount, "Referral reward for order {$order->order_number}", "customer:{$order->customer_id}:referral:order:{$order->id}", 'reward');
     }
 
     public function refundCredit(ReturnRequest $return, float $amount): void
@@ -143,8 +155,12 @@ class WalletLedgerService
         if ($order && in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at) {
             $manualPaid = min((float) ($order->paid_amount ?? 0), max(0, (float) $order->total - (float) ($order->wallet_amount ?? 0)));
         }
-        $alreadyRefunded = $order ? (float) CustomerWalletTransaction::where('order_id', $order->id)->where('kind', 'refund')->where('bucket', 'withdrawable')->where('type', 'credit')->sum('amount') : 0.0;
-        $withdrawable = min($amount, max(0, $manualPaid - $alreadyRefunded));
+        $alreadyRefunded = $order ? (float) CustomerWalletTransaction::where('order_id', $order->id)
+            ->whereIn('kind', ['refund', 'order_refund', 'refund_correction', 'cancellation_credit', 'cancellation_reversal'])
+            ->where('bucket', 'withdrawable')->selectRaw("COALESCE(SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END), 0) AS amount")
+            ->value('amount') : 0.0;
+        $paidWithdrawable = $manualPaid + (float) ($order?->wallet_withdrawable_amount ?? 0);
+        $withdrawable = min($amount, max(0, $paidWithdrawable - $alreadyRefunded));
         $reward = round($amount - $withdrawable, 2);
         $this->credit($return->customer, $order, 'refund', $reward, "Refund for return {$return->reference}", "return:{$return->id}:refund:reward", 'reward', $return->id);
         $this->credit($return->customer, $order, 'refund', $withdrawable, "Refund for return {$return->reference}", "return:{$return->id}:refund:withdrawable", 'withdrawable', $return->id);
@@ -155,15 +171,22 @@ class WalletLedgerService
         if (! $customer || $amount <= 0) {
             return null;
         }
-        $transaction = CustomerWalletTransaction::firstOrCreate(
-            ['customer_id' => $customer->id, 'kind' => $kind, 'source_key' => $sourceKey],
-            ['order_id' => $order?->id, 'return_request_id' => $returnRequestId, 'type' => 'credit', 'bucket' => $bucket, 'amount' => $amount, 'description' => $description],
-        );
-        // A retry returns the existing row, so it cannot repeat the bell event.
-        if ($transaction->wasRecentlyCreated) {
-            app(CustomerNotificationService::class)->walletCredit($transaction);
-        }
-
-        return $transaction;
+        return DB::transaction(function () use ($customer, $order, $kind, $amount, $description, $sourceKey, $bucket, $returnRequestId) {
+            $reward = in_array($kind, ['cashback', 'review_reward', 'referral_reward'], true);
+            Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            $transaction = CustomerWalletTransaction::firstOrCreate(
+                ['customer_id' => $customer->id, 'kind' => $kind, 'source_key' => $sourceKey],
+                ['order_id' => $order?->id, 'return_request_id' => $returnRequestId, 'type' => 'credit', 'bucket' => $bucket, 'amount' => $amount, 'description' => $description],
+            );
+            // A retry returns the existing row, so it cannot repeat the bell or recovery.
+            if ($transaction->wasRecentlyCreated) {
+                if ($reward) {
+                    app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, (int) round($amount * 100));
+                    app(CashbackRecoveryService::class)->recoverAvailable($customer, (int) round($amount * 100));
+                }
+                app(CustomerNotificationService::class)->walletCredit($transaction);
+            }
+            return $transaction;
+        }, 3);
     }
 }

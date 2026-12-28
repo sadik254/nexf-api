@@ -314,8 +314,11 @@ Route::prefix('admin')->group(function () {
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/status', [OrderController::class, 'overrideStatus']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/items/{item}/fulfillment', [OrderController::class, 'fulfillAdminItem']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/groups/{group}/fulfillment', [OrderController::class, 'fulfillAdminGroup']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/groups/{group}/delivery-result', [\App\Http\Controllers\ManualDeliveryResultController::class, 'update']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/items/{item}/reconcile-return', [OrderController::class, 'reconcileReturn']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/cancel', [OrderController::class, 'cancel']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/refunded', [\App\Http\Controllers\OrderRefundController::class, 'save']);
+    Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/refunded/delete', [\App\Http\Controllers\OrderRefundController::class, 'destroy']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->post('/orders/{order}/delete', [OrderController::class, 'destroyAdmin']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->get('/sellers/{seller}/orders', [OrderController::class, 'indexSellerOrdersForSuperAdmin']);
     Route::middleware(['sanctum.type:admin', 'perm:orders.manage'])->get('/sellers/{seller}/orders/{order}', [OrderController::class, 'showSellerOrderForSuperAdmin']);
@@ -641,6 +644,7 @@ Route::prefix('seller')->middleware(['sanctum.type:seller', 'store.scope'])->gro
     Route::post('/orders/{order}/groups/{group}', [OrderController::class, 'updateSellerGroup'])->middleware('perm:orders.manage');
     Route::post('/orders/{order}/groups/{group}/cancel', [OrderController::class, 'cancelSellerGroup'])->middleware('perm:orders.manage');
     Route::post('/orders/{order}/groups/{group}/fulfillment', [OrderController::class, 'fulfillSellerGroup'])->middleware('perm:orders.manage');
+    Route::post('/orders/{order}/groups/{group}/delivery-result', [\App\Http\Controllers\ManualDeliveryResultController::class, 'update'])->middleware('perm:orders.manage');
     Route::get('/products', [ProductController::class, 'indexSellerSelf'])->middleware('perm:products.view');
     Route::post('/products', [ProductController::class, 'store'])->middleware('perm:products.edit');
     Route::get('/products/{product}', [ProductController::class, 'show'])->middleware('perm:products.edit');

@@ -24,9 +24,11 @@ class OrderCustomerHistoryTest extends TestCase
         OrderItem::create(['order_id' => $subject->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 50, 'line_subtotal' => 100, 'line_cost' => 50, 'line_profit' => 50, 'fulfillment_status' => 'pending']);
         $this->order('HISTORY-2', $customer->id, '01800000000', 'delivered');
         $this->order('HISTORY-3', null, '+8801700000000', 'cancelled');
+        $failed = $this->order('HISTORY-4', null, '01700000000', 'cancelled');
+        \App\Models\OrderStoreGroup::create(['order_id' => $failed->id, 'number' => 'HISTORY-4-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 100, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
         $this->order('HISTORY-X', $customer->id, '01700000000', 'delivered', 'EXCHANGE-1');
 
-        $expected = ['orders' => 3, 'received' => 1, 'failed' => 1, 'pending' => 1];
+        $expected = ['orders' => 4, 'received' => 1, 'failed' => 1, 'pending' => 1];
         $adminToken = $admin->createToken('admin', ['admin'])->plainTextToken;
         $this->withToken($adminToken)->getJson("/api/admin/orders/{$subject->id}")->assertOk()->assertJsonPath('customer_history', $expected);
         $sellerToken = $seller->createToken('seller', ['seller'])->plainTextToken;

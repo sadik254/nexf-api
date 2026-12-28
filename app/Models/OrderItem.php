@@ -16,6 +16,7 @@ class OrderItem extends Model
      * @var array<int, string>
      */
     protected $with = ['product:id,slug'];
+    protected $hidden = ['courier_cancelled'];
 
     protected $fillable = [
         'order_id',

@@ -50,6 +50,7 @@ class GuestOrderClaimTest extends TestCase
             ->assertJsonPath('claimed_orders', 1);
 
         $this->assertSame($customer->id, $matching->fresh()->customer_id);
+        $this->assertNotNull($matching->fresh()->claimed_at);
         \Illuminate\Support\Facades\Mail::assertNotSent(\App\Mail\CustomerWelcomeMail::class);
         $this->assertFalse($matching->fresh()->is_guest);
         $this->assertNull($different->fresh()->customer_id);

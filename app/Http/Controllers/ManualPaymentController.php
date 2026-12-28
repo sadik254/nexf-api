@@ -152,13 +152,19 @@ class ManualPaymentController extends Controller
         abort_if($admin instanceof Admin && $admin->isModerator() && (int) $order->created_by_admin_id !== (int) $admin->id, 404);
         abort_unless(in_array($order->payment_method_code, self::METHODS, true), 422, 'This order is not paid by manual transfer.');
 
-        $order->forceFill([
-            'payment_reference' => null,
-            'payment_sender' => null,
-            'payment_amount' => null,
-            'payment_submitted_at' => null,
-            'paid_amount' => 0,
-        ])->save();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($order): void {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($locked->refunded_at || $locked->credited_amount > 0 || \App\Models\ReturnRequest::query()->where('order_id', $locked->id)->where('status', 'refunded')->exists()) {
+                throw ValidationException::withMessages(['payment' => ['A payment cannot be deleted after money has been refunded.']]);
+            }
+            $locked->forceFill([
+                'payment_reference' => null,
+                'payment_sender' => null,
+                'payment_amount' => null,
+                'payment_submitted_at' => null,
+                'paid_amount' => 0,
+            ])->save();
+        });
 
         return response()->json([
             'message' => 'Payment deleted.',
@@ -172,14 +178,21 @@ class ManualPaymentController extends Controller
         abort_unless($admin instanceof Admin, 403);
         abort_if($admin->isModerator() && (int) $order->created_by_admin_id !== (int) $admin->id, 404);
         abort_if($admin->isHouseStaff() && ! $order->storeGroups()->where('ships_by', 'nexf')->exists(), 404);
-        abort_unless($order->status === 'pending'
+        abort_unless(in_array($order->status, ['pending', 'cancelled'], true)
             && in_array($order->payment_method_code, self::METHODS, true)
             && (filled($order->payment_reference) || filled($order->payment_sender))
             && (float) ($order->paid_amount ?? 0) <= 0,
             422,
             'Only an unpaid submitted manual payment can be rejected.');
 
-        $cancelled = app(OrderController::class)->cancelOrder($order, $admin, 'admin', ['payment_rejected_at' => now()]);
+        $cancelled = $order->status === 'cancelled'
+            ? \Illuminate\Support\Facades\DB::transaction(function () use ($order) {
+                $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                abort_unless($locked->status === 'cancelled' && (float) ($locked->paid_amount ?? 0) <= 0, 422, 'Only an unpaid submitted manual payment can be rejected.');
+                $locked->update(['payment_rejected_at' => now()]);
+                return $locked->fresh();
+            })
+            : app(OrderController::class)->cancelOrder($order, $admin, 'admin', ['payment_rejected_at' => now()]);
         app(\App\Services\OrderNotificationService::class)->paymentRejected($cancelled);
         return response()->json(['message' => 'Payment rejected and order cancelled.', 'order' => $cancelled]);
     }
@@ -220,6 +233,7 @@ class ManualPaymentController extends Controller
             'payment_method_name' => $order->payment_method_name,
             'total' => $order->total,
             'wallet_amount' => $order->wallet_amount,
+            'previous_balance' => $order->previous_balance,
             'payable' => $this->payable($order),
             'paid_amount' => $order->paid_amount,
             'payment_reference' => $order->payment_reference,
@@ -233,7 +247,7 @@ class ManualPaymentController extends Controller
 
     private function payable(Order $order): float
     {
-        return max(0, round((float) $order->total - (float) ($order->wallet_amount ?? 0), 2));
+        return max(0, round((float) $order->total - (float) ($order->wallet_amount ?? 0) + (float) ($order->previous_balance ?? 0), 2));
     }
 
     /** Any line or parcel at Packed and beyond closes the COD pay-now window. */

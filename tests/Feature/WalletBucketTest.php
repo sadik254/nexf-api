@@ -35,7 +35,7 @@ class WalletBucketTest extends TestCase
     public function test_cancelling_a_wallet_order_restores_each_original_bucket(): void
     {
         $customer = Customer::create(['name' => 'Split customer', 'email' => 'split-bucket@example.test', 'password' => 'password123']);
-        $order = Order::create(['order_number' => 'SPLIT-1', 'customer_id' => $customer->id, 'status' => 'pending', 'payment_method_code' => 'wallet', 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'wallet_amount' => 100, 'wallet_reward_amount' => 60, 'wallet_withdrawable_amount' => 40, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $order = Order::create(['order_number' => 'SPLIT-1', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'pending', 'payment_method_code' => 'wallet', 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'wallet_amount' => 100, 'wallet_reward_amount' => 60, 'wallet_withdrawable_amount' => 40, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
 
         app(WalletLedgerService::class)->cancellationCredit($order);
         $buckets = app(WalletBalanceService::class)->buckets($customer->id);
@@ -43,6 +43,28 @@ class WalletBucketTest extends TestCase
         $this->assertSame(60.0, $buckets['reward']);
         $this->assertSame(40.0, $buckets['withdrawable']);
         $this->assertSame(2, CustomerWalletTransaction::count());
+    }
+
+    public function test_cancelling_a_verified_order_returns_full_confirmed_prepayment_including_previous_debt(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'cancel-debt@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'CANCEL-DEBT', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 830, 'payment_received_at' => now(), 'subtotal' => 730, 'total' => 730, 'previous_balance' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        app(WalletLedgerService::class)->cancellationCredit($order);
+        $this->assertEquals(830, app(WalletBalanceService::class)->withdrawableBalance($customer->id));
+        app(WalletLedgerService::class)->cancellationCredit($order);
+        $this->assertEquals(830, app(WalletBalanceService::class)->withdrawableBalance($customer->id));
+    }
+
+    public function test_return_refund_preserves_withdrawable_wallet_funds(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'wallet-return-bucket@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'BUCKET-RETURN', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'wallet_amount' => 100, 'wallet_withdrawable_amount' => 70, 'wallet_reward_amount' => 30, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $item = \App\Models\OrderItem::create(['order_id' => $order->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        $return = \App\Models\ReturnRequest::create(['order_id' => $order->id, 'order_item_id' => $item->id, 'customer_id' => $customer->id, 'reference' => 'RET-BUCKET', 'type' => 'refund', 'status' => 'refunded', 'quantity' => 1, 'reason' => 'Damaged']);
+        app(WalletLedgerService::class)->refundCredit($return->fresh('order', 'customer'), 100);
+        $balances = app(WalletBalanceService::class)->buckets($customer->id);
+        $this->assertEquals(70, $balances['withdrawable']);
+        $this->assertEquals(30, $balances['reward']);
     }
 
     public function test_checkout_uses_rewards_before_withdrawable_balance(): void

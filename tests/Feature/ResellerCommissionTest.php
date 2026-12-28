@@ -14,6 +14,16 @@ class ResellerCommissionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_partial_delivery_commission_uses_confirmed_item_value(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'partial-reseller-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $reseller = Reseller::create(['name' => 'Partner', 'email' => 'partial-reseller@example.test', 'password' => 'password123', 'is_active' => true, 'commission_rate' => 10, 'monthly_target' => 1]);
+        $order = Order::create(['order_number' => 'RES-PARTIAL', 'reseller_id' => $reseller->id, 'status' => 'delivered', 'subtotal' => 900, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'RES-PARTIAL-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 900, 'shipping_charge' => 100, 'delivery_result' => 'partial', 'collected_amount' => 600]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 900, 'unit_buying_price' => 100, 'line_subtotal' => 900, 'line_cost' => 100, 'line_profit' => 800, 'fulfillment_status' => 'delivered']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->getJson('/api/admin/commissions')->assertOk()->assertJsonPath('resellers.0.commission_earned', 50);
+    }
+
     public function test_suspended_resellers_with_orders_in_the_report_month_are_included(): void
     {
         $admin = Admin::create(['name' => 'Super', 'email' => 'commission-owner@example.test', 'password' => 'password123', 'role' => 'super_admin']);

@@ -11,6 +11,20 @@ class TeamSalesTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_partial_parcel_uses_confirmed_collection_and_omits_unknown_amounts(): void
+    {
+        $owner = Admin::create(['name' => 'Owner', 'email' => 'team-partial@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $this->order($owner, 'TEAM-PARTIAL', 'delivered', 1000, now());
+        $order = Order::where('order_number', 'TEAM-PARTIAL')->firstOrFail();
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'TEAM-PARTIAL-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'prepaid_amount' => 100, 'delivery_result' => 'partial']);
+        $today = now('Asia/Dhaka')->toDateString();
+        $token = $owner->createToken('test', ['admin'])->plainTextToken;
+        $this->withToken($token)->getJson("/api/admin/team-sales?from={$today}&to={$today}")->assertOk()->assertJsonPath('people.0.sales', 0);
+        $group->update(['collected_amount' => 400]);
+        $order->update(['refunded_amount' => 50]);
+        $this->withToken($token)->getJson("/api/admin/team-sales?from={$today}&to={$today}")->assertOk()->assertJsonPath('people.0.sales', 450);
+    }
+
     public function test_team_sales_groups_console_created_orders_and_excludes_cancelled_sales(): void
     {
         $owner = Admin::create(['name' => 'Owner', 'email' => 'team-owner@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

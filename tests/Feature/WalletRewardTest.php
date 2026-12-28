@@ -18,6 +18,48 @@ class WalletRewardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_refund_for_not_received_parcel_does_not_reduce_another_parcels_cashback(): void
+    {
+        SiteSetting::create(['key' => 'wallet_rewards', 'payload' => ['cashback_enabled' => true, 'cashback_percent' => 10, 'referral_enabled' => false]]);
+        $customer = $this->customer('allocated-cashback@example.test');
+        $order = $this->order($customer, 'ALLOCATED-CASHBACK', 'delivered');
+        $order->update(['subtotal' => 1000, 'total' => 1000, 'refunded_amount' => 100]);
+        $failed = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'ALLOCATED-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
+        $partial = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'ALLOCATED-PARTIAL', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 500, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 300]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $partial->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'delivered']);
+        $order->refundParcels()->create(['store_group_id' => $failed->id, 'amount' => 100]);
+        app(WalletRewardService::class)->orderDelivered($order->fresh());
+        $this->assertEquals(30, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_spent_cashback_is_adjusted_when_partial_collection_changes(): void
+    {
+        SiteSetting::create(['key' => 'wallet_rewards', 'payload' => ['cashback_enabled' => true, 'cashback_percent' => 10, 'referral_enabled' => false]]);
+        $customer = $this->customer('partial-reward@example.test');
+        $order = $this->order($customer, 'PARTIAL-REWARD', 'delivered');
+        $order->update(['subtotal' => 1000, 'total' => 1000]);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARTIAL-REWARD-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 700]);
+        $rewards = app(WalletRewardService::class);
+        $rewards->orderDelivered($order->fresh());
+        $this->assertEquals(70, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'spend', 'bucket' => 'reward', 'amount' => 70, 'description' => 'Spent']);
+        SiteSetting::find('wallet_rewards')->update(['payload' => ['cashback_enabled' => true, 'cashback_percent' => 1]]);
+        $group->update(['collected_amount' => 400]);
+        $rewards->orderDelivered($order->fresh());
+        $rewards->orderDelivered($order->fresh());
+        $this->assertEquals(0, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(30, \Illuminate\Support\Facades\DB::table('cashback_recoveries')->where('order_id', $order->id)->value('target_amount'));
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'credit', 'kind' => 'refund', 'bucket' => 'withdrawable', 'amount' => 10, 'description' => 'Refund']);
+        $rewards->orderDelivered($order->fresh());
+        $this->assertEquals(10, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $future = $this->order($customer, 'FUTURE-REWARD', 'delivered');
+        app(\App\Services\WalletLedgerService::class)->cashback($customer, $future, 20);
+        $this->assertEquals(10, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $group->update(['collected_amount' => 700]);
+        $rewards->orderDelivered($order->fresh());
+        $this->assertEquals(30, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+    }
+
     public function test_delivery_awards_cashback_and_first_referral_reward_once(): void
     {
         $referrer = $this->customer('referrer@example.test');

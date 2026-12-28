@@ -21,6 +21,25 @@ class AdminOrderStatusOverrideTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_refunded_order_cannot_change_status_until_refund_is_cleared(): void
+    {
+        [$admin, $order, $group, $item] = $this->order('confirmed');
+        $order->update(['refunded_at' => now(), 'refunded_amount' => 10, 'refunded_to' => 'manual']);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivered'])->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->assertSame('confirmed', $item->fresh()->fulfillment_status);
+        $this->assertSame('confirmed', $order->fresh()->status);
+    }
+
+    public function test_manual_status_change_clears_the_courier_result(): void
+    {
+        [$admin, $order, $group] = $this->order('delivered');
+        $group->update(['delivery_result' => 'partial', 'delivery_result_at' => now(), 'collected_amount' => 75, 'courier_status' => 'partial_delivered']);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertNull($group->fresh()->delivery_result);
+        $this->assertNull($group->fresh()->collected_amount);
+        $this->assertNotNull($group->fresh()->courier_event_at);
+    }
+
     public function test_staff_can_jump_a_nexf_parcel_to_delivered_without_booking_steadfast(): void
     {
         [$admin, $order, $group, $item] = $this->order('confirmed');
@@ -79,6 +98,16 @@ class AdminOrderStatusOverrideTest extends TestCase
             'customer_id' => $customer->id, 'order_id' => $order->id, 'type' => 'debit', 'kind' => 'cancellation_reversal',
             'source_key' => "order:{$order->id}:cancellation:reward:reversal",
         ]);
+    }
+
+    public function test_reopening_does_not_make_a_spent_cancellation_credit_negative(): void
+    {
+        [$admin, $order, , $item, $product, $customer] = $this->order('cancelled', [], true);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'order_id' => $order->id, 'type' => 'credit', 'kind' => 'cancellation_credit', 'bucket' => 'reward', 'amount' => 100, 'source_key' => "order:{$order->id}:cancellation:reward", 'description' => 'Cancellation credit']);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'spend', 'bucket' => 'reward', 'amount' => 100, 'description' => 'Spent']);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'pending'])->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->assertSame('cancelled', $item->fresh()->fulfillment_status);
+        $this->assertSame(5, (int) ProductLot::where('product_id', $product->id)->value('quantity_remaining'));
     }
 
     public function test_status_override_leaves_a_seller_parcel_alone(): void

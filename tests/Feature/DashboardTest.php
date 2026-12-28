@@ -17,6 +17,29 @@ class DashboardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_partial_sale_uses_confirmed_proportional_values_across_dashboard_scopes(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'dash-partial@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'dash-partial-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'dash-partial', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $category = ProductCategory::create(['name' => 'Partial category', 'slug' => 'partial-category']);
+        $house = Product::create(['category_id' => $category->id, 'name' => 'House item', 'slug' => 'partial-house', 'product_type' => 'simple', 'status' => 'active']);
+        $product = Product::create(['seller_id' => $seller->id, 'category_id' => $category->id, 'name' => 'Seller item', 'slug' => 'partial-seller', 'product_type' => 'simple', 'status' => 'active']);
+        $order = Order::create(['order_number' => 'DASH-PARTIAL', 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 900, 'total' => 1000, 'shipping_charge' => 100, 'refunded_amount' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka', 'shipping_district' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'DASH-PARTIAL-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 900, 'shipping_charge' => 100, 'delivery_result' => 'partial', 'collected_amount' => 700]);
+        foreach ([[$house, null, 300], [$product, $seller->id, 600]] as [$p, $sellerId, $amount]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $sellerId, 'product_id' => $p->id, 'product_name' => $p->name, 'quantity' => 1, 'unit_selling_price' => $amount, 'unit_buying_price' => $amount / 2, 'line_subtotal' => $amount, 'line_cost' => $amount / 2, 'line_profit' => $amount / 2, 'fulfillment_status' => 'delivered']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $result = $this->withToken($token)->getJson('/api/admin/dashboard')->assertOk();
+        $result->assertJsonPath('stats.revenue', 600)->assertJsonPath('sales_breakdown.total_sales', 600)->assertJsonPath('sales_breakdown.profit', 250)->assertJsonPath('sales_by_division.0.revenue', 600)->assertJsonPath('top_categories.0.revenue', 500);
+        $this->withToken($token)->getJson('/api/admin/dashboard?store=house')->assertOk()->assertJsonPath('stats.revenue', 166.67);
+        $this->withToken($token)->getJson('/api/admin/dashboard?seller_id='.$seller->id)->assertOk()->assertJsonPath('stats.revenue', 333.33)->assertJsonPath('sales_by_division.0.revenue', 333.33);
+        $this->withToken($token)->getJson('/api/admin/orders')->assertOk()->assertJsonPath('data.0.sale_calculation_pending', false)
+            ->assertJsonPath('data.0.items.0.realized_sale_amount', 166.67)->assertJsonPath('data.0.items.1.realized_sale_amount', 333.33)
+            ->assertJsonPath('data.0.store_groups.0.realized_shipping_amount', 100);
+        $group->update(['collected_amount' => null]);
+        $this->withToken($token)->getJson('/api/admin/orders')->assertOk()->assertJsonPath('data.0.sale_calculation_pending', true)
+            ->assertJsonPath('data.0.items.0.realized_sale_amount', null);
+    }
+
     public function test_sales_by_division_uses_delivery_district_and_respects_store_scope(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'division-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);

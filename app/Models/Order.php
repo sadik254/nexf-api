@@ -17,11 +17,41 @@ class Order extends Model
     }
     public const MANUAL_PAYMENT_CODES = ['bangla_qr', 'bkash', 'nagad', 'rocket', 'upay', 'bank'];
     protected $with = ['couponRedemptions.coupon'];
-    protected $appends = ['applied_discounts', 'payable'];
-    protected $hidden = ['couponRedemptions'];
+    protected $appends = ['applied_discounts', 'payable', 'credited_amount', 'refund_requires_manual'];
+    protected $hidden = ['couponRedemptions', 'refund_ownership_verified', 'cashback_policy', 'refundParcels'];
+
+    public function getCreditedAmountAttribute($value): float
+    {
+        if (array_key_exists('credited_amount', $this->attributes)) return (float) $this->attributes['credited_amount'];
+        if ($value !== null) return (float) $value;
+        if (! $this->exists || ! array_key_exists('customer_id', $this->attributes)) return 0.0;
+        $net = $this->walletTransactions()->whereIn('kind', ['cancellation_credit', 'cancellation_reversal'])
+            ->selectRaw("COALESCE(SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END), 0) AS total")->value('total');
+        return round(max(0, (float) $net), 2);
+    }
+
+    public function getRefundRequiresManualAttribute(): ?bool
+    {
+        if (! array_key_exists('refund_ownership_verified', $this->attributes)) return null;
+        if (! $this->customer_id || $this->claimed_at !== null) return true;
+        if ($this->refund_ownership_verified) return false;
+        $customer = $this->relationLoaded('customer') && array_key_exists('email_verified_at', $this->customer?->getAttributes() ?? [])
+            ? $this->customer : Customer::query()->find($this->customer_id, ['id', 'email_verified_at']);
+        $placed = $this->placed_at ?? $this->created_at;
+        return ! ($customer?->email_verified_at && $placed && $placed->gt($customer->email_verified_at));
+    }
     protected $fillable = [
         'order_number',
         'customer_id',
+        'claimed_at',
+        'refund_ownership_verified',
+        'refunded_at',
+        'refunded_amount',
+        'refunded_to',
+        'refunded_method',
+        'refunded_number',
+        'refunded_reference',
+        'previous_balance',
         'created_by_admin_id',
         'placed_in',
         'reseller_id',
@@ -90,6 +120,12 @@ class Order extends Model
             'wallet_withdrawable_amount' => 'decimal:2',
             'payment_amount' => 'decimal:2',
             'is_guest' => 'boolean',
+            'claimed_at' => 'datetime',
+            'refund_ownership_verified' => 'boolean',
+            'cashback_policy' => 'array',
+            'refunded_at' => 'datetime',
+            'refunded_amount' => 'decimal:2',
+            'previous_balance' => 'decimal:2',
             'staff_order' => 'boolean',
             'manual_ship' => 'boolean',
             'stock_request' => 'boolean',
@@ -137,6 +173,11 @@ class Order extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function walletTransactions(): HasMany
+    {
+        return $this->hasMany(CustomerWalletTransaction::class);
+    }
+
     /** Manual transfers stay private to NEXF until payment is received. */
     public function scopeVisibleToSeller($query)
     {
@@ -153,6 +194,8 @@ class Order extends Model
             && (float) ($this->paid_amount ?? 0) <= 0
             && ! $this->items()->whereIn('fulfillment_status', ['confirmed', 'packed', 'shipped', 'delivered', 'return_pending', 'returned'])->exists();
     }
+
+    public function refundParcels(): HasMany { return $this->hasMany(OrderRefundParcel::class); }
 
     public function storeGroups(): HasMany
     {
@@ -221,6 +264,6 @@ class Order extends Model
 
     protected function payable(): \Illuminate\Database\Eloquent\Casts\Attribute
     {
-        return \Illuminate\Database\Eloquent\Casts\Attribute::get(fn () => round(max(0, (float) $this->total - (float) ($this->wallet_amount ?? 0)), 2));
+        return \Illuminate\Database\Eloquent\Casts\Attribute::get(fn () => round(max(0, (float) $this->total - (float) ($this->wallet_amount ?? 0)) + (float) ($this->previous_balance ?? 0), 2));
     }
 }

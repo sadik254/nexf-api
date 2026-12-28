@@ -19,6 +19,35 @@ class ReturnRequestTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_uncertain_order_return_requires_manual_refund(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'uncertain-return-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'uncertain-return@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'UNCERTAIN-RETURN', 'customer_id' => $customer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $item = OrderItem::create(['order_id' => $order->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        $return = \App\Models\ReturnRequest::create(['order_id' => $order->id, 'order_item_id' => $item->id, 'customer_id' => $customer->id, 'reference' => 'RET-UNCERTAIN', 'type' => 'refund', 'status' => 'received', 'quantity' => 1, 'reason' => 'Damaged', 'refund_to' => 'balance']);
+        $url = "/api/admin/return-requests/{$return->id}";
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $this->withToken($token)->postJson($url, ['status' => 'refunded', 'refund_amount' => 100])->assertUnprocessable()->assertJsonValidationErrors('refund_to');
+        $this->withToken($token)->postJson($url, ['status' => 'refunded', 'refund_amount' => 100, 'refund_to' => 'original', 'method' => 'bkash', 'number' => '01711000000', 'reference' => 'TX-2'])->assertOk()->assertJsonPath('refund_to', 'original')->assertJsonPath('refunded_method', 'bkash')->assertJsonPath('refunded_number', '01711000000')->assertJsonPath('refunded_reference', 'TX-2');
+        $this->withToken($customer->createToken('test', ['customer:basic'])->plainTextToken)->getJson("/api/customers/return-requests/{$return->id}")->assertOk()->assertJsonMissingPath('refunded_method')->assertJsonMissingPath('refunded_number')->assertJsonMissingPath('refunded_reference');
+        $this->assertDatabaseCount('customer_wallet_transactions', 0);
+    }
+
+    public function test_partial_order_returns_cannot_exceed_money_kept_after_an_order_refund(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'partial-return-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'partial-return@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'PARTIAL-RETURN', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'refunded_amount' => 100, 'status' => 'delivered', 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARTIAL-RETURN-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 500]);
+        $item = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 1000, 'unit_buying_price' => 0, 'line_subtotal' => 1000, 'line_cost' => 0, 'line_profit' => 1000, 'fulfillment_status' => 'delivered']);
+        $return = \App\Models\ReturnRequest::create(['order_id' => $order->id, 'order_item_id' => $item->id, 'customer_id' => $customer->id, 'reference' => 'RET-PARTIAL', 'type' => 'refund', 'status' => 'received', 'quantity' => 1, 'reason' => 'Damaged', 'refund_to' => 'original']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $url = "/api/admin/return-requests/{$return->id}";
+        $this->withToken($token)->postJson($url, ['status' => 'refunded', 'refund_amount' => 401, 'method' => 'bkash', 'number' => '01711000000'])->assertUnprocessable()->assertJsonValidationErrors('refund_amount');
+        $this->withToken($token)->postJson($url, ['status' => 'refunded', 'refund_amount' => 400, 'method' => 'bkash', 'number' => '01711000000'])->assertOk();
+    }
+
     public function test_customer_seller_and_admin_return_workflow_is_scoped(): void
     {
         Mail::fake();
@@ -26,7 +55,7 @@ class ReturnRequestTest extends TestCase
         $other = Customer::create(['name' => 'Other', 'email' => 'return-other@example.test', 'password' => 'password123']);
         $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'return-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'return-store', 'kyc_type' => 'nid', 'kyc_number' => '1', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $admin = Admin::create(['name' => 'Admin', 'email' => 'return-admin@example.test', 'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
-        $order = Order::create(['order_number' => 'RMA-1', 'customer_id' => $customer->id, 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 200, 'total' => 200, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $order = Order::create(['order_number' => 'RMA-1', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'delivered', 'payment_status' => 'paid', 'subtotal' => 200, 'total' => 200, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
         $item = OrderItem::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'product_name' => 'Coat', 'product_thumbnail' => 'https://media.test/coat.jpg', 'variation_image' => 'https://media.test/coat-red.jpg', 'line_image' => 'https://media.test/coat-women.jpg', 'quantity' => 2, 'unit_selling_price' => 100, 'unit_buying_price' => 50, 'line_subtotal' => 200, 'line_cost' => 100, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
         $customerToken = $customer->createToken('test', ['customer:basic'])->plainTextToken;
         $payload = ['order_item_id' => $item->id, 'type' => 'refund', 'quantity' => 1, 'reason' => 'Wrong size'];
@@ -42,8 +71,9 @@ class ReturnRequestTest extends TestCase
         $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$id}", ['status' => 'refunded', 'refund_amount' => 100, 'outcome_reference' => 'TX-1'])->assertOk()->assertJsonPath('status', 'refunded');
         $this->assertDatabaseHas('support_tickets', ['id' => $ticket->id, 'status' => 'resolved']);
         Mail::assertSent(NoticeMail::class, 1);
-        Mail::assertSent(NoticeMail::class, function (NoticeMail $mail): bool {
-            return $mail->subjectLine === 'Your refund for RET-00001 is done'
+        $reference = ReturnRequest::findOrFail($id)->reference;
+        Mail::assertSent(NoticeMail::class, function (NoticeMail $mail) use ($reference): bool {
+            return $mail->subjectLine === "Your refund for {$reference} is done"
                 && $mail->data['rows']['Amount'] === '৳100'
                 && $mail->data['rows']['Refunded to'] === 'NEXF Balance'
                 && $mail->data['footnote'] === 'Something not right? Reply on your support ticket SUP-00001 and it opens again.';
@@ -73,7 +103,7 @@ class ReturnRequestTest extends TestCase
         $customer = Customer::create(['name' => 'Wallet Buyer', 'email' => 'wallet@example.test', 'password' => 'password123']);
         $seller = Seller::create(['seller_name' => 'Wallet Seller', 'email' => 'wallet-seller@example.test', 'store_name' => 'Wallet Store', 'store_slug' => 'wallet-store', 'kyc_type' => 'nid', 'kyc_number' => '2', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $admin = Admin::create(['name' => 'Wallet Admin', 'email' => 'wallet-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
-        $order = Order::create(['order_number' => 'WALLET-1', 'customer_id' => $customer->id, 'status' => 'delivered', 'payment_status' => 'paid', 'payment_method_code' => 'bkash', 'paid_amount' => 100, 'payment_received_at' => now(), 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $order = Order::create(['order_number' => 'WALLET-1', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'delivered', 'payment_status' => 'paid', 'payment_method_code' => 'bkash', 'paid_amount' => 100, 'payment_received_at' => now(), 'subtotal' => 100, 'total' => 100, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
         $item = OrderItem::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'product_name' => 'Bag', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 50, 'line_subtotal' => 100, 'line_cost' => 50, 'line_profit' => 50, 'fulfillment_status' => 'delivered']);
         $customerToken = $customer->createToken('test', ['customer:basic'])->plainTextToken;
         $returnId = $this->withToken($customerToken)->postJson('/api/customers/return-requests', ['order_item_id' => $item->id, 'type' => 'refund', 'quantity' => 1, 'reason' => 'Damaged'])->json('id');

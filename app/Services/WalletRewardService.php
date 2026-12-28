@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Models\CustomerWalletTransaction;
+use App\Models\Customer;
 use App\Models\Order;
 use App\Models\Review;
 use App\Models\SiteSetting;
@@ -28,14 +29,7 @@ class WalletRewardService
         $customer = $order->customer;
         if (!$customer) return;
         $rewards = $this->rewards();
-        $cashback = 0.0;
-        if ($rewards['cashback_enabled'] && (float) $order->total >= $rewards['cashback_min_order']) {
-            $cashback = round((float) $order->total * $rewards['cashback_percent'] / 100, 2);
-            if ($rewards['cashback_max_amount'] > 0) {
-                $cashback = min($cashback, $rewards['cashback_max_amount']);
-            }
-        }
-        app(WalletLedgerService::class)->cashback($customer, $order, $cashback);
+        if (! $this->reconcileCashback($order)) return;
 
         // The referrer earns once, when their referred shopper completes the
         // shopper's first delivered order. The ledger source key makes retries safe.
@@ -45,6 +39,60 @@ class WalletRewardService
                 app(WalletLedgerService::class)->referralReward($customer->referrer, $order, $rewards['referral_enabled'] ? $rewards['referral_amount'] : 0);
             }
         }
+    }
+
+    /** Reconcile an earned reward after a parcel or order refund is corrected. */
+    public function reconcileCashback(Order $order): bool
+    {
+        if (! $order->customer_id) return false;
+        return DB::transaction(function () use ($order): bool {
+            $locked = Order::query()->without('couponRedemptions')->lockForUpdate()->findOrFail($order->id);
+            $customer = Customer::query()->whereKey($locked->customer_id)->lockForUpdate()->first();
+            if (! $customer) return false;
+            $delivered = in_array($locked->status, ['delivered', 'completed'], true);
+            $rewardable = (float) $locked->total;
+            if ($delivered) {
+                $groups = $locked->storeGroups()->get();
+                if ($groups->contains(fn ($group) => $group->delivery_result !== null)) {
+                    $allocation = app(OrderSaleAllocationService::class)->allocate($locked);
+                    if ($allocation['unknown']) return false;
+                    $rewardable = $allocation['total'] / 100;
+                } else {
+                    $rewardable = max(0, $rewardable - (float) ($locked->refunded_amount ?? 0));
+                }
+            }
+            $entries = CustomerWalletTransaction::query()->where('order_id', $locked->id)->where('customer_id', $customer->id)
+                ->whereIn('kind', ['cashback', 'cashback_correction'])->lockForUpdate()->get();
+            $original = $entries->firstWhere('kind', 'cashback');
+            if (! $delivered && $entries->isEmpty()) return true;
+            $policy = $locked->cashback_policy;
+            if (! is_array($policy)) {
+                $rewards = $this->rewards();
+                // Old rewards have no saved rule. Preserve their effective original rate.
+                $policy = $original && (float) $locked->total > 0
+                    ? ['enabled' => true, 'percent' => min(100, (float) $original->amount / (float) $locked->total * 100), 'min' => 0, 'max' => 0]
+                    : ['enabled' => $rewards['cashback_enabled'], 'percent' => $rewards['cashback_percent'], 'min' => $rewards['cashback_min_order'], 'max' => $rewards['cashback_max_amount']];
+                $locked->forceFill(['cashback_policy' => $policy])->saveQuietly();
+            }
+            $wanted = 0.0;
+            if ($delivered && ! empty($policy['enabled']) && $rewardable >= (float) $policy['min']) {
+                $wanted = round($rewardable * (float) $policy['percent'] / 100, 2);
+                if ((float) $policy['max'] > 0) $wanted = min($wanted, (float) $policy['max']);
+            }
+            $awarded = round((float) $entries->where('type', 'credit')->sum('amount'), 2);
+            if (! $original && $wanted > 0) {
+                app(WalletLedgerService::class)->cashback($customer, $locked, $wanted);
+                $awarded = $wanted;
+            } elseif ($wanted > $awarded) {
+                $increase = round($wanted - $awarded, 2);
+                CustomerWalletTransaction::create(['customer_id' => $customer->id, 'order_id' => $locked->id, 'type' => 'credit', 'kind' => 'cashback_correction', 'bucket' => 'reward', 'amount' => $increase, 'source_key' => 'order:'.$locked->id.':cashback-increase:'.\Illuminate\Support\Str::uuid(), 'description' => "Cashback adjustment for order {$locked->order_number}"]);
+                $awarded += $increase;
+                app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, (int) round($increase * 100));
+                app(CashbackRecoveryService::class)->recoverAvailable($customer, (int) round($increase * 100));
+            }
+            app(CashbackRecoveryService::class)->setTarget($customer, $locked->id, (int) round(max(0, $awarded - $wanted) * 100));
+            return true;
+        }, 3);
     }
 
     public function reviewApproved(Review $review): void

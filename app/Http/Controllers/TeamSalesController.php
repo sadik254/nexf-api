@@ -43,7 +43,24 @@ class TeamSalesController extends Controller
                 'sales' => (float) $person->sales,
                 'delivered' => (int) $person->delivered,
                 'cancelled' => (int) $person->cancelled,
-            ])->values();
+            ])->keyBy('id');
+
+        // Keep the aggregate query for ordinary orders, then correct only
+        // orders whose courier outcome changes the value of a parcel.
+        $adjusted = Order::query()->without('couponRedemptions.coupon')
+            ->whereNotNull('created_by_admin_id')->where('status', '!=', 'cancelled')
+            ->whereBetween('created_at', [$from, $to])
+            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))
+            ->with(['storeGroups.items', 'refundParcels'])->get();
+        foreach ($adjusted as $order) {
+            $person = $people->get($order->created_by_admin_id);
+            if (! $person) continue;
+            $allocation = app(\App\Services\OrderSaleAllocationService::class)->allocate($order);
+            $actual = $allocation['total'] / 100;
+            $person['sales'] += $actual - (float) $order->total;
+            $people->put($order->created_by_admin_id, $person);
+        }
+        $people = $people->sortByDesc('sales')->values();
 
         return response()->json(['people' => $people]);
     }

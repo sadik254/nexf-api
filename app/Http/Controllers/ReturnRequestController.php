@@ -30,6 +30,7 @@ class ReturnRequestController extends Controller
         if ($actor instanceof Seller) $query->where('seller_id', $actor->id);
         if (isset($data['status'])) $query->where('status', $data['status']);
         $rows = $query->paginate($data['per_page'] ?? 20);
+        if ($actor instanceof Admin) $rows->getCollection()->each(fn (ReturnRequest $return) => $return->makeVisible(['refunded_method', 'refunded_number', 'refunded_reference']));
         if (!($actor instanceof Admin)) $rows->getCollection()->each(fn (ReturnRequest $return) => $return->makeHidden('staff_note'));
         return response()->json($rows);
     }
@@ -47,6 +48,7 @@ class ReturnRequestController extends Controller
             'seller:id,store_name',
             'ticket:id,subject',
         ]);
+        if ($actor instanceof Admin) $return->makeVisible(['refunded_method', 'refunded_number', 'refunded_reference']);
         if (!($actor instanceof Admin)) $return->makeHidden('staff_note');
         return response()->json($return);
     }
@@ -156,10 +158,17 @@ class ReturnRequestController extends Controller
             'return_courier' => ['nullable', 'string', 'max:150'],
             'outcome_reference' => ['nullable', 'string', 'max:255'],
             'refund_amount' => ['nullable', 'numeric', 'min:0'],
+            'refund_to' => ['sometimes', Rule::in(['original', 'balance'])],
+            'method' => ['sometimes', 'nullable', Rule::in(['bkash', 'nagad', 'rocket', 'upay', 'bank'])],
+            'number' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:255'],
             'exchange_order_id' => ['sometimes', 'nullable', 'integer', 'exists:orders,id'],
         ]);
         if (array_key_exists('staff_note', $data) && !($actor instanceof Admin)) {
             throw ValidationException::withMessages(['staff_note' => ['Only staff may add an internal note.']]);
+        }
+        if (array_key_exists('refund_to', $data) && ! ($actor instanceof Admin)) {
+            throw ValidationException::withMessages(['refund_to' => ['Only NEXF staff may change the refund destination.']]);
         }
         if (!isset($data['status'])) {
             if (!array_key_exists('decision_note', $data) && !array_key_exists('staff_note', $data) && !array_key_exists('return_tracking', $data) && !array_key_exists('return_courier', $data)) {
@@ -194,17 +203,44 @@ class ReturnRequestController extends Controller
             $data['outcome_reference'] = $exchangeOrder->order_number;
         }
         if ($next === 'refunded') {
+            if (! ($actor instanceof Admin) && ($data['refund_to'] ?? $returnRequest->refund_to) === 'original') throw ValidationException::withMessages(['refund_to' => ['Only NEXF can record a manual refund.']]);
+            if (($data['refund_to'] ?? $returnRequest->refund_to) === 'original' && (empty($data['method']) || empty($data['number']))) throw ValidationException::withMessages(['method' => ['Enter the manual refund method and account number.']]);
             $maximum = (float) $returnRequest->item->unit_selling_price * $returnRequest->quantity;
             if (!isset($data['refund_amount']) || $data['refund_amount'] > $maximum) throw ValidationException::withMessages(['refund_amount' => 'A valid refund amount up to the item value is required.']);
         }
         $updates = ['status' => $next, 'decision_note' => $data['decision_note'] ?? $returnRequest->decision_note, 'staff_note' => $data['staff_note'] ?? $returnRequest->staff_note, 'return_tracking' => $data['return_tracking'] ?? $returnRequest->return_tracking, 'return_courier' => $data['return_courier'] ?? $returnRequest->return_courier];
         if (array_key_exists('exchange_order_id', $data)) $updates['exchange_order_id'] = $data['exchange_order_id'];
+        if (array_key_exists('refund_to', $data)) $updates['refund_to'] = $data['refund_to'];
+        if ($next === 'refunded' && ($data['refund_to'] ?? $returnRequest->refund_to) === 'original') $updates += ['refunded_method' => $data['method'], 'refunded_number' => $data['number'], 'refunded_reference' => $data['reference'] ?? null, 'manual_refund_deductible' => true];
         if (in_array($next, ['approved', 'rejected'], true)) $updates['reviewed_at'] = now();
         if ($next === 'received') $updates['received_at'] = now();
         if (in_array($next, ['refunded', 'exchanged'], true)) { $updates['completed_at'] = now(); $updates['outcome_reference'] = $data['outcome_reference'] ?? $returnRequest->outcome_reference; $updates['refund_amount'] = $data['refund_amount'] ?? null; }
         DB::transaction(function () use ($returnRequest, $updates, $next) {
-            $returnRequest->update($updates);
-            if ($next === 'refunded' && $returnRequest->refund_to === 'balance') {
+            $order = \App\Models\Order::query()->lockForUpdate()->findOrFail($returnRequest->order_id);
+            $lockedReturn = ReturnRequest::query()->lockForUpdate()->findOrFail($returnRequest->id);
+            if ($lockedReturn->status !== $returnRequest->status) {
+                throw ValidationException::withMessages(['status' => ['The return was changed by another user. Reload it and try again.']]);
+            }
+            if ($next === 'refunded' && ($updates['refund_to'] ?? $lockedReturn->refund_to) === 'balance'
+                && $order->refund_requires_manual !== false) {
+                throw ValidationException::withMessages(['refund_to' => ['This order requires a manual refund because account ownership cannot be verified.']]);
+            }
+            if ($next === 'refunded') {
+                $groups = $order->storeGroups()->get();
+                if ($groups->contains(fn ($group) => $group->delivery_result === 'partial')) {
+                    $sales = $groups->map(fn ($group) => app(\App\Services\ParcelSaleValueService::class)->grossPaisa($group));
+                    if ($sales->contains(null)) {
+                        throw ValidationException::withMessages(['refund_amount' => ['Enter the collected amount for each partial parcel before refunding this return.']]);
+                    }
+                    $previous = (float) ReturnRequest::query()->where('order_id', $order->id)->where('status', 'refunded')->whereKeyNot($lockedReturn->id)->sum('refund_amount');
+                    $refunded = (int) round(((float) $order->refunded_amount + $previous + (float) $updates['refund_amount']) * 100);
+                    if ($refunded > (int) $sales->sum()) {
+                        throw ValidationException::withMessages(['refund_amount' => ['Refunds cannot exceed what the customer paid for this order.']]);
+                    }
+                }
+            }
+            $lockedReturn->update($updates);
+            if ($next === 'refunded' && $lockedReturn->refund_to === 'balance') {
                 app(\App\Services\WalletLedgerService::class)->refundCredit($returnRequest->fresh('order', 'customer'), (float) $updates['refund_amount']);
             }
             if (in_array($next, ['refunded', 'exchanged'], true) && $returnRequest->support_ticket_id) {
@@ -212,6 +248,7 @@ class ReturnRequestController extends Controller
             }
         });
         $completed = $returnRequest->fresh();
+        $returnRequest->refresh();
         app(\App\Services\CustomerNotificationService::class)->returnUpdated($completed);
         if (in_array($next, ['refunded', 'exchanged'], true)) {
             app(\App\Services\ReturnCompletionMailService::class)->send($completed);
