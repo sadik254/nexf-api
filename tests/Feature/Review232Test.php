@@ -15,6 +15,46 @@ class Review232Test extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_cancelling_remaining_parcel_does_not_cancel_a_partially_delivered_order(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'r16-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'R16-ORDER', 'status' => 'confirmed', 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $kept = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R16-KEPT', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 500, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 300]);
+        $other = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R16-OTHER', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'confirmed', 'subtotal' => 500, 'shipping_charge' => 0]);
+        foreach ([[$kept, 'delivered'], [$other, 'confirmed']] as [$group, $status]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => $status]);
+        $this->mock(\App\Services\OrderNotificationService::class)->shouldNotReceive('cancelled');
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk()->assertJsonPath('order.status', 'delivered');
+        $this->assertNull($order->fresh()->cancelled_at);
+        $this->assertNull($order->fresh()->cancelled_by);
+    }
+
+    public function test_already_cancelled_refunded_parcel_does_not_block_cancelling_the_rest(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'r17-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'R17-ORDER', 'status' => 'confirmed', 'refunded_at' => now(), 'refunded_amount' => 500, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $done = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R17-DONE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'cancelled_by' => 'seller', 'subtotal' => 500, 'shipping_charge' => 0]);
+        $other = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R17-OTHER', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'confirmed', 'subtotal' => 500, 'shipping_charge' => 0]);
+        foreach ([[$done, 'cancelled'], [$other, 'confirmed']] as [$group, $status]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => $status]);
+        $order->refundParcels()->create(['store_group_id' => $done->id, 'amount' => 500]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertSame('seller', $done->fresh()->cancelled_by);
+        $this->assertSame('cancelled', $other->fresh()->status);
+    }
+
+    public function test_cancelling_remainder_does_not_credit_a_previously_refunded_parcel_twice(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'r17-wallet-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'r17-wallet@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'R17-WALLET', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'confirmed', 'payment_status' => 'paid', 'payment_method_code' => 'bkash', 'paid_amount' => 1000, 'refunded_at' => now(), 'refunded_amount' => 500, 'refunded_to' => 'balance', 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $done = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R17-WALLET-DONE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'cancelled_by' => 'seller', 'subtotal' => 500, 'prepaid_amount' => 500, 'shipping_charge' => 0]);
+        $other = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R17-WALLET-OTHER', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'confirmed', 'subtotal' => 500, 'prepaid_amount' => 500, 'shipping_charge' => 0]);
+        foreach ([[$done, 'cancelled'], [$other, 'confirmed']] as [$group, $status]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => $status]);
+        $order->refundParcels()->create(['store_group_id' => $done->id, 'amount' => 500]);
+        \App\Models\CustomerWalletTransaction::create(['customer_id' => $customer->id, 'order_id' => $order->id, 'type' => 'credit', 'kind' => 'order_refund', 'bucket' => 'withdrawable', 'amount' => 500, 'description' => 'Refund']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(1000, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
     public function test_cancelling_remaining_parcel_only_returns_its_prepayment(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'review232@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

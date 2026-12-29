@@ -15,6 +15,15 @@ class OrderCustomerHistoryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_order_with_unreceived_and_shipped_parcels_is_pending(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'pending-mixed@example.test', 'phone' => '01700000000', 'password' => 'password123']);
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'pending-mixed-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $order = $this->order('PENDING-MIXED', $customer->id, '01700000000', 'shipped');
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PENDING-MIXED-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 100, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
+        $this->withToken($admin->createToken('admin', ['admin'])->plainTextToken)->getJson("/api/admin/orders/{$order->id}")->assertOk()->assertJsonPath('customer_history.pending', 1)->assertJsonPath('customer_history.failed', 0);
+    }
+
     public function test_order_with_delivered_and_not_received_parcels_is_not_a_failed_order(): void
     {
         $customer = Customer::create(['name' => 'Buyer', 'email' => 'mixed-history@example.test', 'phone' => '01700000000', 'password' => 'password123']);

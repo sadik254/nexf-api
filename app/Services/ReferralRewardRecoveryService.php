@@ -32,7 +32,7 @@ class ReferralRewardRecoveryService
                     ->where('order_id', '!=', $lockedOrder->id)->whereHas('order', fn ($query) => $query->withTrashed()->where('customer_id', $lockedOrder->customer_id))->get();
                 foreach ($otherRewards as $other) {
                     $otherRecovery = ReferralRewardRecovery::query()->where('order_id', $other->order_id)->first();
-                    if (! $otherRecovery || (float) $otherRecovery->target_amount <= 0 || (float) $otherRecovery->recovered_reward + (float) $otherRecovery->recovered_withdrawable < (float) $other->amount) return;
+                    if (! $otherRecovery || (float) $otherRecovery->target_amount < (float) $other->amount) return;
                 }
                 $restored = 0;
                 foreach (['reward' => 'recovered_reward', 'withdrawable' => 'recovered_withdrawable'] as $bucket => $column) {

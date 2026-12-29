@@ -114,7 +114,7 @@ class SteadfastWebhookController extends Controller
                 if ($status === 'partial_delivered') {
                     // Steadfast's cod_amount has been observed to differ from actual collection.
                     // Keep an already entered manual result when this notification is repeated.
-                    if ($parcel->collected_amount === null || $previousCourierStatus !== 'partial_delivered') {
+                    if ($parcel->collected_amount === null || $previousCourierStatus === 'cancelled') {
                         $zeroCod = $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0;
                         $result = $zeroCod ? app(\App\Services\CourierDeliveryResultService::class)->classify('partial_delivered', (int) round((float) $parcel->prepaid_amount * 100), 0, (int) round((float) (\App\Models\ShippingMethod::query()->where('is_active', true)->max('charge') ?? 0) * 100)) : 'partial';
                         $parcel->update(['delivery_result' => $result, 'delivery_result_at' => $reportedAt, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null, 'collected_amount' => $zeroCod ? 0 : null]);

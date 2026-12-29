@@ -15,7 +15,7 @@ class ResellerSaleAdjustmentService
         $units = 0;
         $orders = Order::query()->where('reseller_id', $reseller->id)->whereBetween('created_at', [$from, $to])
             ->whereIn('status', ['delivered', 'completed'])
-            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))
+            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result')->orWhere('status', 'cancelled'))
             ->with(['items', 'storeGroups.items', 'refundParcels'])->get();
         foreach ($orders as $order) {
             $original = (float) $order->items->sum('line_subtotal');

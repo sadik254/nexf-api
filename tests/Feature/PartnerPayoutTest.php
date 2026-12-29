@@ -16,6 +16,17 @@ class PartnerPayoutTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_unaffected_store_parcel_still_pays_its_own_coupon(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'coupon-parcel@example.test', 'store_name' => 'Store', 'store_slug' => 'coupon-parcel', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 10]);
+        $order = Order::create(['order_number' => 'COUPON-PARCEL', 'status' => 'delivered', 'subtotal' => 2000, 'total' => 1900, 'discount_total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'COUPON-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'discount_share' => 100, 'seller_funded_discount' => 100, 'cod_amount' => 900, 'delivered_at' => now()]);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'COUPON-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 1000, 'unit_buying_price' => 0, 'line_subtotal' => 1000, 'line_cost' => 0, 'line_profit' => 1000, 'commission_rate' => 10, 'fulfillment_status' => 'delivered', 'delivered_at' => now()]);
+        $rows = collect($this->withToken($seller->createToken('test', ['seller'])->plainTextToken)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(-100, $rows->sum('net'));
+    }
+
     public function test_not_received_store_parcel_gets_only_prepaid_delivery_remaining_after_refund(): void
     {
         $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'kept-delivery@example.test', 'store_name' => 'Store', 'store_slug' => 'kept-delivery', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);

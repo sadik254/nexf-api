@@ -36,7 +36,7 @@ class BackfillCourierResults extends Command
             $current = $group->items()->pluck('fulfillment_status')->unique()->values();
             $expected = $status === 'cancelled' ? 'return_pending' : ($status === 'partial_delivered' ? 'shipped' : 'delivered');
             $this->line("{$invoice}: current ".$current->implode(', ')."; courier {$status}");
-            $allowed = $status === 'delivered' ? ['shipped', 'delivered'] : [$expected];
+            $allowed = $status === 'delivered' ? ['shipped', 'delivered'] : ($status === 'cancelled' ? ['return_pending', 'returned'] : [$expected]);
             if (! $this->option('invoice') && $current->contains(fn ($itemStatus) => ! in_array($itemStatus, $allowed, true))) {
                 $this->warn("{$invoice}: skipped because the parcel may have been corrected manually.");
                 $counts['skipped']++;

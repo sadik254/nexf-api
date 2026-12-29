@@ -151,7 +151,7 @@ class WalletLedgerService
             foreach ($rewards as $reward) {
                 if ((int) $reward->order_id === (int) $order->id) return $reward;
                 $recovery = \App\Models\ReferralRewardRecovery::query()->where('order_id', $reward->order_id)->lockForUpdate()->first();
-                if (! $recovery || (float) $recovery->target_amount <= 0 || (float) $recovery->recovered_reward + (float) $recovery->recovered_withdrawable < (float) $reward->amount) return null;
+                if (! $recovery || (float) $recovery->target_amount < (float) $reward->amount) return null;
             }
             return $this->credit($customer, $order, 'referral_reward', $amount, "Referral reward for order {$order->order_number}", "customer:{$order->customer_id}:referral:order:{$order->id}", 'reward');
         }, 3);

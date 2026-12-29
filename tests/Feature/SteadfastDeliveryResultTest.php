@@ -25,6 +25,16 @@ class SteadfastDeliveryResultTest extends TestCase
         $this->assertSame('not_received', $group->fresh()->delivery_result);
     }
 
+    public function test_historic_cancelled_parcel_already_returned_can_be_backfilled(): void
+    {
+        [$order, $group, $item] = $this->parcel('HISTORIC-RETURNED');
+        $item->update(['fulfillment_status' => 'returned']);
+        \App\Models\CourierWebhookEvent::create(['provider' => 'steadfast', 'notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id, 'event_hash' => str_repeat('e', 64), 'payload' => ['status' => 'cancelled']]);
+        $this->artisan('courier:backfill-results', ['--apply' => true])->assertSuccessful();
+        $this->assertSame('not_received', $group->fresh()->delivery_result);
+        $this->assertSame('returned', $item->fresh()->fulfillment_status);
+    }
+
     public function test_refund_on_another_parcel_does_not_block_webhook(): void
     {
         [$order, $group, $item] = $this->parcel('REFUND-OTHER');
@@ -74,6 +84,17 @@ class SteadfastDeliveryResultTest extends TestCase
         $this->assertEquals(0, $group->fresh()->collected_amount);
         $this->assertSame('delivered', $item->fresh()->fulfillment_status);
         $this->assertSame('delivered', $order->fresh()->status);
+    }
+
+    public function test_approval_pending_between_partial_updates_does_not_erase_collection(): void
+    {
+        [, $group] = $this->parcel('PENDING-BETWEEN');
+        $common = ['notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id];
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered', 'updated_at' => '2026-12-19 12:00:00'])->assertOk();
+        $group->update(['collected_amount' => 300]);
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered_approval_pending', 'updated_at' => '2026-12-20 12:00:00'])->assertOk();
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered', 'updated_at' => '2026-12-21 12:00:00'])->assertOk();
+        $this->assertEquals(300, $group->fresh()->collected_amount);
     }
 
     public function test_courier_cancellation_does_not_restore_stock_or_credit_the_customer(): void

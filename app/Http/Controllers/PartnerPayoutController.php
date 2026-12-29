@@ -218,7 +218,7 @@ class PartnerPayoutController extends Controller
                     $allocation = null;
                 }
                 if ($allocation && in_array((int) $group->id, $allocation['pending_groups'], true)) continue;
-                if ($allocation) {
+                if ($allocation && $group->delivery_result !== null) {
                     $shipping = ($allocation['shipping'][$group->id] ?? 0) / 100;
                     if ($shipping > 0) $rows->push($row('delivery-' . $group->id, 'delivery', $group->number, $group->delivered_at, $shipping, 0, true, $group->order?->order_number));
                     $collected = $group->delivery_result === 'partial' ? (float) $group->collected_amount : (float) $group->cod_amount;

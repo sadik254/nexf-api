@@ -17,6 +17,16 @@ class DashboardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_net_sales_keeps_the_discount_on_the_fully_delivered_parcel(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'discount-net@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'DISCOUNT-NET', 'status' => 'delivered', 'subtotal' => 2000, 'discount_total' => 200, 'total' => 1800, 'shipping_charge' => 0, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $full = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'DISCOUNT-NET-1', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'discount_share' => 100]);
+        $failed = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'DISCOUNT-NET-2', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'discount_share' => 100, 'delivery_result' => 'not_received']);
+        foreach ([[$full, 'delivered'], [$failed, 'cancelled']] as [$group, $status]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 1000, 'unit_buying_price' => 0, 'line_subtotal' => 1000, 'line_cost' => 0, 'line_profit' => 1000, 'fulfillment_status' => $status]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->getJson('/api/admin/dashboard')->assertOk()->assertJsonPath('sales_breakdown.net_sales', 900);
+    }
+
     public function test_partial_sale_uses_confirmed_proportional_values_across_dashboard_scopes(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'dash-partial@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

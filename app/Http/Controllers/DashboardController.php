@@ -406,7 +406,7 @@ class DashboardController extends Controller
         foreach ($this->partialOrders($from, $to) as $entry) {
             $order = $entry['order'];
             if ($seller && $order->isHeldFromSeller()) continue;
-            // The allocated item amounts are already net of the order discount.
+            // Affected parcel item amounts are net of their allocated discounts.
             if (! $seller && ! $houseOnly) {
                 $gross += $order->items->sum(fn ($item) => ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal);
             } else {
@@ -414,12 +414,9 @@ class DashboardController extends Controller
             }
             $profit += $this->profitDelta($entry, $seller, $houseOnly);
             if ($seller) {
-                $discounts -= $order->couponRedemptions->filter(fn ($redemption) => $redemption->coupon
-                    && (int) $redemption->coupon->seller_id === (int) $seller->id
-                    && $redemption->coupon->discount_kind !== null && $redemption->coupon->applies_to !== null
-                    && $redemption->coupon->discount_kind !== 'shipping' && $redemption->coupon->applies_to !== 'shipping')->sum('discount_amount');
+                $discounts -= $order->storeGroups->filter(fn ($group) => (int) $group->seller_id === (int) $seller->id && ($group->delivery_result !== null || $group->status === 'cancelled'))->sum(fn ($group) => max(0, (float) $group->seller_funded_discount - (float) $group->manual_discount));
             } else {
-                $discounts -= (float) $order->discount_total;
+                $discounts -= $order->storeGroups->filter(fn ($group) => $group->delivery_result !== null || $group->status === 'cancelled')->sum('discount_share');
             }
             $groups = $order->storeGroups->filter(fn ($group) => $seller
                 ? (int) $group->seller_id === (int) $seller->id && $group->status !== 'cancelled'

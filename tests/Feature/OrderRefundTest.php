@@ -14,6 +14,27 @@ class OrderRefundTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_delivered_order_with_unrefunded_not_received_prepayment_cannot_be_deleted(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'mixed-refund-delete@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'MIXED-REFUND-DELETE', 'status' => 'delivered', 'payment_status' => 'paid', 'paid_amount' => 1000, 'payment_method_code' => 'bkash', 'subtotal' => 2000, 'total' => 2000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'MIXED-DELETE-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'prepaid_amount' => 1000, 'delivery_result' => 'not_received']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/delete")->assertUnprocessable()->assertJsonValidationErrors('order');
+        $this->assertNull($order->fresh()->deleted_at);
+    }
+
+    public function test_refund_for_another_parcel_does_not_hide_not_received_refund_due(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'parcel-due-delete@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'parcel-due-buyer@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'PARCEL-DUE-DELETE', 'customer_id' => $customer->id, 'status' => 'delivered', 'payment_status' => 'paid', 'paid_amount' => 1000, 'payment_method_code' => 'bkash', 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $failed = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARCEL-DUE-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received']);
+        $other = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARCEL-DUE-OTHER', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'order_id' => $order->id, 'type' => 'credit', 'kind' => 'cancellation_credit', 'bucket' => 'withdrawable', 'amount' => 500, 'source_key' => "order:{$order->id}:parcel:{$other->id}:cancellation:withdrawable", 'description' => 'Other parcel']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/delete")->assertUnprocessable()->assertJsonValidationErrors('order');
+        $this->assertNull($order->fresh()->deleted_at);
+    }
+
     public function test_delivered_or_already_refunded_order_can_be_removed_after_payment_review(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'delete-finished@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

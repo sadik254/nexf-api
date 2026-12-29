@@ -17,6 +17,24 @@ class ReferralRewardRecoveryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_new_referral_reward_recovers_a_spent_previous_reward(): void
+    {
+        \App\Models\SiteSetting::create(['key' => 'wallet_rewards', 'payload' => ['cashback_enabled' => false, 'referral_enabled' => true, 'referral_amount' => 50]]);
+        $referrer = Customer::create(['name' => 'Referrer', 'email' => 'spent-next-referrer@example.test', 'password' => 'password123']);
+        $buyer = Customer::create(['name' => 'Buyer', 'email' => 'spent-next-buyer@example.test', 'password' => 'password123', 'referred_by_customer_id' => $referrer->id]);
+        $first = Order::create(['order_number' => 'SPENT-FIRST', 'customer_id' => $buyer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $parcel = OrderStoreGroup::create(['order_id' => $first->id, 'number' => 'SPENT-FIRST-1', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 100, 'shipping_charge' => 0]);
+        app(\App\Services\WalletRewardService::class)->orderDelivered($first);
+        CustomerWalletTransaction::create(['customer_id' => $referrer->id, 'type' => 'debit', 'kind' => 'spend', 'bucket' => 'reward', 'amount' => 50, 'description' => 'Spent']);
+        $first->update(['status' => 'cancelled']); $parcel->update(['status' => 'cancelled', 'delivery_result' => 'not_received']);
+        app(ReferralRewardRecoveryService::class)->reconcile($first);
+        $next = Order::create(['order_number' => 'SPENT-NEXT', 'customer_id' => $buyer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        app(\App\Services\WalletRewardService::class)->orderDelivered($next);
+        $this->assertSame(2, CustomerWalletTransaction::where('customer_id', $referrer->id)->where('kind', 'referral_reward')->count());
+        $this->assertEquals(50, ReferralRewardRecovery::where('order_id', $first->id)->value('recovered_reward'));
+        $this->assertEquals(0, app(WalletBalanceService::class)->balance($referrer->id));
+    }
+
     public function test_referral_and_cashback_recoveries_share_each_new_reward_once(): void
     {
         $customer = Customer::create(['name' => 'Buyer', 'email' => 'shared-recovery@example.test', 'password' => 'password123']);
