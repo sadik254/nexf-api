@@ -21,7 +21,7 @@ class BackfillCourierResults extends Command
             ->when($this->option('invoice'), fn ($query, $invoice) => $query->where('invoice', $invoice))
             ->orderByDesc('id')->lazy()->each(function (CourierWebhookEvent $event) use (&$latest): void {
                 $key = (string) $event->invoice;
-                if ($key === '') return;
+                if ($key === '') { $this->warn("Webhook #{$event->id}: skipped because the invoice is missing."); return; }
                 $reportedAt = app(\App\Services\CourierDeliveryResultService::class)->reportedAt($event->payload['updated_at'] ?? null, $event->created_at);
                 if (! isset($latest[$key]) || $reportedAt->gt($latest[$key]['reported_at'])) $latest[$key] = ['event' => $event, 'reported_at' => $reportedAt];
             });
@@ -29,10 +29,13 @@ class BackfillCourierResults extends Command
         foreach ($latest as $invoice => $latestEvent) {
             $event = $latestEvent['event'];
             $reportedAt = $latestEvent['reported_at'];
-            $status = strtolower((string) $event->payload['status']);
+            $status = strtolower((string) ($event->payload['status'] ?? ''));
             $group = OrderStoreGroup::query()->where('courier_invoice', $invoice)
                 ->where('courier_consignment_id', (string) $event->consignment_id)->first();
-            if (! $group || ! in_array($status, ['partial_delivered', 'cancelled', 'delivered'], true)) { $counts['skipped']++; continue; }
+            if (! $group || ! in_array($status, ['partial_delivered', 'cancelled', 'delivered'], true)) {
+                $this->warn("{$invoice}: skipped because ".(! $group ? 'no matching parcel was found' : "courier status {$status} is not final").'.');
+                $counts['skipped']++; continue;
+            }
             $current = $group->items()->pluck('fulfillment_status')->unique()->values();
             $expected = $status === 'cancelled' ? 'return_pending' : ($status === 'partial_delivered' ? 'shipped' : 'delivered');
             $this->line("{$invoice}: current ".$current->implode(', ')."; courier {$status}");
@@ -46,15 +49,19 @@ class BackfillCourierResults extends Command
             if ($status === 'partial_delivered' && $group->cod_amount !== null && (float) $group->cod_amount === 0.0) {
                 $result = app(\App\Services\CourierDeliveryResultService::class)->classify($status, (int) round((float) $group->prepaid_amount * 100), 0, (int) round((float) (\App\Models\ShippingMethod::query()->where('is_active', true)->max('charge') ?? 0) * 100));
             }
-            $eligible = DB::transaction(function () use ($group, $result, $reportedAt, $status): bool {
+            $reason = null;
+            $eligible = DB::transaction(function () use ($group, $result, $reportedAt, $status, &$reason): bool {
                 $order = Order::query()->lockForUpdate()->find($group->order_id);
                 $parcel = OrderStoreGroup::query()->lockForUpdate()->find($group->id);
-                if (! $order || ! $parcel || $order->refunded_at || $parcel->delivery_result !== null
-                    || ($result === null && $parcel->courier_event_at !== null)
-                    || ($parcel->courier_event_at && $reportedAt->lt($parcel->courier_event_at))
-                    || ($parcel->cancelled_by !== null && $parcel->cancelled_by !== 'courier')
-                    || ($order->cancelled_by !== null && $order->cancelled_by !== 'courier')
-                    || ! $parcel->items()->exists()) return false;
+                if (! $order || ! $parcel) $reason = 'the order or parcel no longer exists';
+                elseif ($order->refunded_at) $reason = 'the order has a refund';
+                elseif ($parcel->delivery_result !== null || ($result === null && $parcel->courier_event_at !== null)) $reason = 'a delivery result is already recorded';
+                elseif ($parcel->courier_event_at && $reportedAt->lt($parcel->courier_event_at)) $reason = 'a newer courier update is recorded';
+                elseif ($parcel->cancelled_by !== null && $parcel->cancelled_by !== 'courier') $reason = 'the parcel was cancelled by staff, the store, or the customer';
+                elseif ($order->cancelled_by !== null && $order->cancelled_by !== 'courier'
+                    && ! ($status === 'cancelled' && $order->cancelled_at && $order->cancelled_at->gt($reportedAt))) $reason = 'the order was cancelled before the courier result or its cancellation time is unknown';
+                elseif (! $parcel->items()->exists()) $reason = 'the parcel has no items';
+                if ($reason !== null) return false;
                 if (! $this->option('apply')) return true;
                 $payoutSnapshot = $result === 'partial' ? [
                     'items' => $parcel->items()->where('fulfillment_status', 'delivered')->whereNotNull('delivered_at')->pluck('delivered_at', 'id')->all(),
@@ -74,6 +81,7 @@ class BackfillCourierResults extends Command
                 return true;
             }, 3);
             if ($eligible) $this->line("{$invoice}: ".($result ?? 'delivered').($result === 'partial' ? ' (amount requires manual entry)' : ''));
+            else $this->warn("{$invoice}: skipped because {$reason}.");
             $counts[$eligible ? ($result ?? 'delivered') : 'skipped']++;
         }
         $this->line(($this->option('apply') ? 'Applied' : 'Dry run').': '.json_encode($counts));

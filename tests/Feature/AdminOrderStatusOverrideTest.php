@@ -21,6 +21,79 @@ class AdminOrderStatusOverrideTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mixed_parcel_cancel_reopen_and_cancel_again_preserves_the_store_credit(): void
+    {
+        [$admin, $order, $house, $item, , $customer] = $this->order('confirmed');
+        $order->update(['refund_ownership_verified' => true, 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000]);
+        $house->update(['prepaid_amount' => 500]);
+        $item->update(['line_subtotal' => 500]);
+        $store = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CYCLE-STORE', 'ships_by' => 'seller', 'status' => 'cancelled', 'store_name' => 'Store', 'subtotal' => 500, 'shipping_charge' => 0, 'discount_share' => 0, 'prepaid_amount' => 500]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $store->id, 'product_name' => 'Store item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'cancelled']);
+        app(\App\Services\WalletLedgerService::class)->parcelCancellationCredit($order->fresh(), $store);
+        $balance = fn () => app(\App\Services\WalletBalanceService::class)->balance($customer->id);
+        $this->assertEquals(500, $balance());
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(1100, $balance());
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertEquals(500, $balance());
+        $this->assertSame('cancelled', $store->fresh()->status);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(1100, $balance());
+    }
+
+    public function test_reopen_and_recancel_leaves_courier_returned_parcel_and_its_refund_untouched(): void
+    {
+        [$admin, $order, $house, , , $customer] = $this->order('cancelled', [], true);
+        $order->update(['refund_ownership_verified' => true, 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000]);
+        $house->update(['prepaid_amount' => 500]);
+        $returned = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CYCLE-COURIER', 'ships_by' => 'nexf', 'status' => 'cancelled', 'store_name' => 'House', 'subtotal' => 500, 'shipping_charge' => 0, 'discount_share' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received', 'cancelled_by' => 'courier']);
+        $returnedItem = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $returned->id, 'product_name' => 'Returned item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'cancelled', 'courier_cancelled' => true]);
+        app(\App\Services\WalletLedgerService::class)->parcelCancellationCredit($order->fresh(), $house);
+        app(\App\Services\WalletLedgerService::class)->parcelExcessCancellationCredit($order->fresh(), $house);
+        $balance = fn () => app(\App\Services\WalletBalanceService::class)->balance($customer->id);
+        $this->assertEquals(600, $balance());
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertEquals(0, $balance());
+        $this->assertSame('not_received', $returned->fresh()->delivery_result);
+        $this->assertSame('cancelled', $returnedItem->fresh()->fulfillment_status);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(600, $balance());
+    }
+
+    public function test_cancelling_the_last_parcel_returns_excess_not_already_refunded(): void
+    {
+        [$admin, $order, $house, $item, , $customer] = $this->order('confirmed');
+        $order->update(['refund_ownership_verified' => true, 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'refunded_at' => now(), 'refunded_amount' => 550]);
+        $house->update(['prepaid_amount' => 500]);
+        $item->update(['line_subtotal' => 500]);
+        $failed = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'OVERPAY-FAILED', 'ships_by' => 'nexf', 'status' => 'cancelled', 'store_name' => 'House', 'subtotal' => 500, 'shipping_charge' => 0, 'discount_share' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received', 'cancelled_by' => 'courier']);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $failed->id, 'product_name' => 'Returned', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'cancelled', 'courier_cancelled' => true]);
+        $order->refundParcels()->create(['store_group_id' => $failed->id, 'amount' => 550]);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(550, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $this->assertSame('not_received', $failed->fresh()->delivery_result);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertEquals(0, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $this->assertSame('not_received', $failed->fresh()->delivery_result);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(550, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(550, $order->fresh()->refunded_amount);
+    }
+
+    public function test_cancelling_after_a_partial_parcel_refund_returns_the_full_remaining_overpayment(): void
+    {
+        [$admin, $order, $house, $item, , $customer] = $this->order('confirmed');
+        $order->update(['refund_ownership_verified' => true, 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'refunded_at' => now(), 'refunded_amount' => 400]);
+        $house->update(['prepaid_amount' => 500]);
+        $item->update(['line_subtotal' => 500]);
+        $failed = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'OVERPAY-400-FAILED', 'ships_by' => 'nexf', 'status' => 'cancelled', 'store_name' => 'House', 'subtotal' => 500, 'shipping_charge' => 0, 'discount_share' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received', 'cancelled_by' => 'courier']);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $failed->id, 'product_name' => 'Returned', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'cancelled', 'courier_cancelled' => true]);
+        $order->refundParcels()->create(['store_group_id' => $failed->id, 'amount' => 400]);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/cancel")->assertOk();
+        $this->assertEquals(600, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+        $this->assertSame('not_received', $failed->fresh()->delivery_result);
+    }
+
     public function test_refunded_order_cannot_change_status_until_refund_is_cleared(): void
     {
         [$admin, $order, $group, $item] = $this->order('confirmed');

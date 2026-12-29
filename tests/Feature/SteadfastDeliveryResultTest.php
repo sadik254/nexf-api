@@ -12,6 +12,29 @@ class SteadfastDeliveryResultTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_historical_courier_result_can_precede_admin_stock_return(): void
+    {
+        [$order, $group, $item] = $this->parcel('LATER-ADMIN-CANCEL');
+        $item->update(['fulfillment_status' => 'returned']);
+        $order->update(['status' => 'cancelled', 'cancelled_by' => 'admin', 'cancelled_at' => '2026-12-20 12:00:00']);
+        \App\Models\CourierWebhookEvent::create(['provider' => 'steadfast', 'notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id, 'event_hash' => str_repeat('f', 64), 'payload' => ['status' => 'cancelled', 'updated_at' => '2026-12-19 12:00:00']]);
+        $this->artisan('courier:backfill-results', ['--apply' => true, '--invoice' => $group->courier_invoice])->assertSuccessful();
+        $this->assertSame('not_received', $group->fresh()->delivery_result);
+        $this->assertDatabaseCount('customer_wallet_transactions', 0);
+    }
+
+    public function test_historical_result_does_not_override_an_earlier_staff_cancellation(): void
+    {
+        [$order, $group, $item] = $this->parcel('EARLIER-ADMIN-CANCEL');
+        $item->update(['fulfillment_status' => 'returned']);
+        $order->update(['status' => 'cancelled', 'cancelled_by' => 'admin', 'cancelled_at' => '2026-12-18 12:00:00']);
+        \App\Models\CourierWebhookEvent::create(['provider' => 'steadfast', 'notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id, 'event_hash' => str_repeat('9', 64), 'payload' => ['status' => 'cancelled', 'updated_at' => '2026-12-19 12:00:00']]);
+        $this->artisan('courier:backfill-results', ['--apply' => true, '--invoice' => $group->courier_invoice])
+            ->expectsOutputToContain('skipped because the order was cancelled before the courier result')
+            ->assertSuccessful();
+        $this->assertNull($group->fresh()->delivery_result);
+    }
+
     public function test_historic_backfill_skips_manually_corrected_parcel_unless_selected(): void
     {
         [$order, $group, $item] = $this->parcel('MANUAL-CORRECTION');

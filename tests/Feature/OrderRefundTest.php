@@ -14,6 +14,23 @@ class OrderRefundTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_delivered_order_with_an_intentionally_partial_parcel_refund_can_be_deleted(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'partial-refund-delete@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'PARTIAL-REFUND-DELETE', 'status' => 'delivered', 'payment_status' => 'paid', 'paid_amount' => 1000, 'payment_method_code' => 'bkash', 'subtotal' => 1000, 'total' => 1000, 'refunded_at' => now(), 'refunded_amount' => 800, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARTIAL-REFUND-DELETE-GROUP', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'prepaid_amount' => 1000, 'delivery_result' => 'not_received']);
+        $order->refundParcels()->create(['store_group_id' => $group->id, 'amount' => 800]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/delete")->assertOk();
+    }
+
+    public function test_delivered_order_with_guest_cancelled_prepaid_parcel_cannot_be_deleted(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'guest-cancelled-delete@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $order = Order::create(['order_number' => 'GUEST-CANCELLED-DELETE', 'status' => 'delivered', 'payment_status' => 'paid', 'paid_amount' => 500, 'payment_method_code' => 'bkash', 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'GUEST-CANCELLED-DELETE-GROUP', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/delete")->assertUnprocessable()->assertJsonValidationErrors('order');
+    }
+
     public function test_delivered_order_with_unrefunded_not_received_prepayment_cannot_be_deleted(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'mixed-refund-delete@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

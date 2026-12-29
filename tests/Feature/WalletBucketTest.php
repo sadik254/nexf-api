@@ -20,6 +20,121 @@ class WalletBucketTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_overpayment_after_a_parcel_refund_only_returns_the_remaining_excess(): void
+    {
+        foreach ([400 => 600, 550 => 550] as $refund => $expected) {
+            $customer = Customer::create(['name' => 'Buyer', 'email' => "excess-{$refund}@example.test", 'password' => 'password123']);
+            $order = Order::create(['order_number' => "EXCESS-{$refund}", 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'refunded_at' => now(), 'refunded_amount' => $refund, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+            $failed = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => "EXCESS-FAILED-{$refund}", 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received']);
+            $remaining = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => "EXCESS-REMAINING-{$refund}", 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+            $order->refundParcels()->create(['store_group_id' => $failed->id, 'amount' => $refund]);
+            $ledger = app(WalletLedgerService::class);
+            $ledger->parcelCancellationCredit($order, $remaining);
+            $ledger->parcelExcessCancellationCredit($order, $remaining);
+            $ledger->parcelExcessCancellationCredit($order, $remaining);
+            $this->assertEquals($expected, app(WalletBalanceService::class)->balance($customer->id));
+        }
+    }
+
+    public function test_overpayment_is_not_automatically_returned_when_legacy_refund_has_no_parcel_allocation(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'legacy-excess@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'LEGACY-EXCESS', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'refunded_at' => now(), 'refunded_amount' => 400, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'LEGACY-EXCESS-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        app(WalletLedgerService::class)->parcelExcessCancellationCredit($order, $group);
+        $this->assertEquals(0, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_unverified_manual_prepayment_does_not_create_an_automatic_overpayment_credit(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'unverified-excess@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'UNVERIFIED-EXCESS', 'customer_id' => $customer->id, 'claimed_at' => now(), 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'UNVERIFIED-EXCESS-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'prepaid_amount' => 1000]);
+        $this->assertTrue($order->fresh()->refund_requires_manual);
+        app(WalletLedgerService::class)->parcelExcessCancellationCredit($order->fresh(), $group);
+        $this->assertEquals(0, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_cancelled_order_overpayment_is_applied_against_existing_wallet_debt(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'excess-debt@example.test', 'password' => 'password123']);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'previous_balance_reversal', 'bucket' => 'withdrawable', 'amount' => 100, 'description' => 'Previous balance']);
+        $order = Order::create(['order_number' => 'EXCESS-DEBT', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'previous_balance' => 100, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'EXCESS-DEBT-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->parcelCancellationCredit($order, $group);
+        $ledger->parcelExcessCancellationCredit($order, $group);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_cancellation_credit_cannot_exceed_what_remains_after_a_refund(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'excess-cap@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'EXCESS-CAP', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'refunded_at' => now(), 'refunded_amount' => 800, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'EXCESS-CAP-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        app(WalletLedgerService::class)->parcelCancellationCredit($order, $group);
+        $this->assertEquals(300, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_cancel_reopen_and_cancel_again_recredits_only_reopened_parcels(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'cycles@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'CYCLES', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CYCLES-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CYCLES-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->parcelCancellationCredit($order, $store);
+        $ledger->cancellationCredit($order);
+        $this->assertEquals(1100, app(WalletBalanceService::class)->balance($customer->id));
+        $ledger->reverseCancellationCredit($order, [$house->id]);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+        $ledger->cancellationCredit($order);
+        $ledger->cancellationCredit($order);
+        $this->assertEquals(1100, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_parcel_cancellation_can_be_reversed_and_recredited_without_reversing_another_parcel(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'parcel-cycles@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'PARCEL-CYCLES', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1000, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $groups = collect(['ONE', 'TWO'])->map(fn ($number) => \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARCEL-'.$number, 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]));
+        $ledger = app(WalletLedgerService::class);
+        $groups->each(fn ($group) => $ledger->parcelCancellationCredit($order, $group));
+        $ledger->reverseCancellationCredit($order, [$groups[1]->id]);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(0, $ledger->creditedParcels($order)[$groups[1]->id]);
+        $ledger->parcelCancellationCredit($order, $groups[1]);
+        $this->assertEquals(1000, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_whole_order_credit_keeps_the_share_of_a_parcel_that_does_not_reopen(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'whole-split@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'WHOLE-SPLIT', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1000, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'WHOLE-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'WHOLE-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->cancellationCredit($order);
+        $ledger->reverseCancellationCredit($order, [$house->id]);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(500, $ledger->creditedParcels($order)[$store->id]);
+        $ledger->cancellationCredit($order);
+        $this->assertEquals(1000, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_retained_parcel_preserves_the_withdrawable_bucket_before_rewards(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'whole-buckets@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'WHOLE-BUCKETS', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'wallet', 'wallet_amount' => 1000, 'wallet_withdrawable_amount' => 500, 'wallet_reward_amount' => 500, 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'BUCKET-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'BUCKET-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->cancellationCredit($order);
+        $ledger->reverseCancellationCredit($order, [$house->id]);
+        $this->assertEquals(['reward' => 0.0, 'withdrawable' => 500.0, 'total' => 500.0], app(WalletBalanceService::class)->buckets($customer->id));
+        $this->assertEquals(500, $ledger->creditedParcels($order)[$store->id]);
+    }
+
     public function test_uncertain_older_order_returns_wallet_payment_but_not_unverified_manual_payment(): void
     {
         $customer = Customer::create(['name' => 'Buyer', 'email' => 'older-wallet@example.test', 'password' => 'password123']);

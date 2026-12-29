@@ -646,6 +646,7 @@ class OrderController extends Controller
 
             $target = $data['status'];
             $restoringCancelledOrder = $lockedOrder->status === 'cancelled';
+            if ($restoringCancelledOrder) $groups = $groups->filter(fn (OrderStoreGroup $group) => $group->delivery_result === null);
             $affectedGroups = $groups->filter(fn (OrderStoreGroup $group) => $group->items->contains(fn (OrderItem $item) => $restoringCancelledOrder ? in_array($item->fulfillment_status, ['cancelled', 'return_pending'], true) : $item->fulfillment_status !== 'cancelled'));
             $this->guardRefundedStatusChange($lockedOrder, $affectedGroups->pluck('id')->all());
             $changed = false;
@@ -680,7 +681,7 @@ class OrderController extends Controller
             }
 
             if ($restoringCancelledOrder) {
-                app(WalletLedgerService::class)->reverseCancellationCredit($lockedOrder);
+                app(WalletLedgerService::class)->reverseCancellationCredit($lockedOrder, $affectedGroups->pluck('id')->all());
                 $lockedOrder->update(['cancelled_at' => null, 'cancelled_by' => null, 'payment_rejected_at' => null]);
             }
 
@@ -996,7 +997,11 @@ class OrderController extends Controller
                 $returnRefunds = \App\Models\ReturnRequest::query()->join('order_items', 'order_items.id', '=', 'return_requests.order_item_id')
                     ->where('return_requests.order_id', $locked->id)->where('return_requests.status', 'refunded')
                     ->selectRaw('order_items.store_group_id, SUM(return_requests.refund_amount) AS amount')->groupBy('order_items.store_group_id')->pluck('amount', 'order_items.store_group_id');
-                $due = (float) $locked->storeGroups()->where('delivery_result', 'not_received')->get()->sum(fn ($group) => max(0, (float) $group->prepaid_amount - (float) ($parcelCredits[$group->id] ?? 0) - (float) ($parcelRefunds[$group->id] ?? 0) - (float) ($returnRefunds[$group->id] ?? 0) - min((float) $group->shipping_charge, (float) $group->prepaid_amount)));
+                $due = (float) $locked->storeGroups()->where(fn ($q) => $q->where('delivery_result', 'not_received')->orWhere('status', 'cancelled'))->get()->sum(function ($group) use ($parcelCredits, $parcelRefunds, $returnRefunds) {
+                    if ($parcelRefunds->has($group->id)) return 0;
+                    $keptShipping = $group->delivery_result === 'not_received' ? min((float) $group->shipping_charge, (float) $group->prepaid_amount) : 0;
+                    return max(0, (float) $group->prepaid_amount - (float) ($parcelCredits[$group->id] ?? 0) - (float) ($returnRefunds[$group->id] ?? 0) - $keptShipping);
+                });
                 $due = min($paid, $due);
             } else {
                 $due = $locked->refunded_at === null ? $paid - $credits - $returns - $keptDelivery : 0;
@@ -1227,7 +1232,7 @@ class OrderController extends Controller
 
             $groups = $lockedOrder->storeGroups()->lockForUpdate()->get();
             $hasCourierResult = $groups->contains(fn ($group) => $group->delivery_result !== null);
-            $useParcelCredits = $hasCourierResult || $lockedOrder->refunded_at !== null || $groups->contains(fn ($group) => in_array($group->status, ['cancelled', 'returned'], true));
+            $useParcelCredits = $hasCourierResult || $lockedOrder->refunded_at !== null || $groups->contains(fn ($group) => $group->status === 'returned');
             $cancelGroups = $groups->filter(fn ($group) => $group->delivery_result === null && ! in_array($group->status, ['cancelled', 'returned'], true));
             $cancelIds = $cancelGroups->pluck('id')->all();
             $cancelItems = $lockedOrder->items->filter(fn ($item) => $item->store_group_id === null || in_array((int) $item->store_group_id, $cancelIds, true));
@@ -1247,6 +1252,9 @@ class OrderController extends Controller
             ], $extra));
             app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
             if (! $useParcelCredits) app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
+            elseif ($cancelGroups->isNotEmpty() && ! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned'])->orWhere('delivery_result', 'partial'))->exists()) {
+                app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $cancelGroups->first());
+            }
             if ($hasCourierResult && $lockedOrder->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned', 'return_pending'])->exists()) {
                 $lockedOrder->update(['cancelled_by' => null, 'cancelled_at' => null]);
                 $this->refreshOrderStatus($lockedOrder);
@@ -1309,7 +1317,7 @@ class OrderController extends Controller
             $items = $parcel->items()->lockForUpdate()->get();
             $this->cancelLines($items, $actor);
             $hasCourierResult = $lockedOrder->storeGroups()->whereNotNull('delivery_result')->exists();
-            $useParcelCredits = $hasCourierResult || $lockedOrder->refunded_at !== null || $lockedOrder->storeGroups()->whereKeyNot($parcel->id)->whereIn('status', ['cancelled', 'returned'])->exists();
+            $useParcelCredits = $hasCourierResult || $lockedOrder->refunded_at !== null || $lockedOrder->storeGroups()->whereKeyNot($parcel->id)->where('status', 'returned')->exists();
             if ($useParcelCredits) app(WalletLedgerService::class)->parcelCancellationCredit($lockedOrder, $parcel);
             $this->subOrders->refreshStatus($parcel->fresh());
             $parcel->update(['cancelled_by' => 'seller', 'cancelled_at' => now(), 'delivery_result' => null, 'delivery_result_at' => null]);
@@ -1318,6 +1326,7 @@ class OrderController extends Controller
                 $lockedOrder->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'seller']);
                 app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
                 if (! $useParcelCredits) app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
+                elseif (! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned'])->orWhere('delivery_result', 'partial'))->exists()) app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $parcel);
                 app(WalletRewardService::class)->reconcileCashback($lockedOrder);
                 $closed = true;
             } else {
