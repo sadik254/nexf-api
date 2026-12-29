@@ -646,7 +646,9 @@ class OrderController extends Controller
 
             $target = $data['status'];
             $restoringCancelledOrder = $lockedOrder->status === 'cancelled';
-            if ($restoringCancelledOrder) $groups = $groups->filter(fn (OrderStoreGroup $group) => $group->delivery_result === null);
+            if ($restoringCancelledOrder && $groups->contains(fn (OrderStoreGroup $group) => $group->delivery_result === null)) {
+                $groups = $groups->filter(fn (OrderStoreGroup $group) => $group->delivery_result === null);
+            }
             $affectedGroups = $groups->filter(fn (OrderStoreGroup $group) => $group->items->contains(fn (OrderItem $item) => $restoringCancelledOrder ? in_array($item->fulfillment_status, ['cancelled', 'return_pending'], true) : $item->fulfillment_status !== 'cancelled'));
             $this->guardRefundedStatusChange($lockedOrder, $affectedGroups->pluck('id')->all());
             $changed = false;
@@ -1252,7 +1254,7 @@ class OrderController extends Controller
             ], $extra));
             app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
             if (! $useParcelCredits) app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
-            elseif ($cancelGroups->isNotEmpty() && ! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned'])->orWhere('delivery_result', 'partial'))->exists()) {
+            elseif ($cancelGroups->isNotEmpty() && ! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned', 'return_pending'])->orWhere('delivery_result', 'partial'))->exists()) {
                 app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $cancelGroups->first());
             }
             if ($hasCourierResult && $lockedOrder->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned', 'return_pending'])->exists()) {
@@ -1326,7 +1328,7 @@ class OrderController extends Controller
                 $lockedOrder->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'seller']);
                 app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
                 if (! $useParcelCredits) app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
-                elseif (! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned'])->orWhere('delivery_result', 'partial'))->exists()) app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $parcel);
+                elseif (! $lockedOrder->storeGroups()->where(fn ($q) => $q->whereNotIn('status', ['cancelled', 'returned', 'return_pending'])->orWhere('delivery_result', 'partial'))->exists()) app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $parcel);
                 app(WalletRewardService::class)->reconcileCashback($lockedOrder);
                 $closed = true;
             } else {

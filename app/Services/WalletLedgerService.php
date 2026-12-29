@@ -63,12 +63,20 @@ class WalletLedgerService
             // leaves cancelled. Transfer those shares to parcel-specific entries
             // while reversing the original credit, so they remain credited.
             $parcelCredits = $this->creditedParcels($order);
-            $retained = $order->storeGroups()->whereNotIn('id', $reopenedGroupIds)->where('status', 'cancelled')->whereNull('delivery_result')->get()
+            $retained = $order->storeGroups()->whereNotIn('id', $reopenedGroupIds)->whereIn('status', ['cancelled', 'return_pending', 'returned'])->get()
                 ->mapWithKeys(fn ($group) => [$group->id => max(0, round((float) $group->prepaid_amount - (float) ($parcelCredits[$group->id] ?? 0), 2))])->all();
             $wholeCredits = $outstanding->filter(fn ($credit) => str_starts_with($credit->source_key, "order:{$order->id}:cancellation:"))
                 ->sortBy(fn ($credit) => $credit->bucket === 'withdrawable' ? 0 : 1);
             $keep = min((float) $wholeCredits->sum('amount'), array_sum($retained));
-            if (round((float) $outstanding->sum('amount') - $keep, 2) > max(0, app(WalletBalanceService::class)->balance($order->customer_id, true))) {
+            $balance = app(WalletBalanceService::class)->balance($order->customer_id, true);
+            $allowedDebt = 0.0;
+            if ($outstanding->isNotEmpty() && (float) $order->previous_balance > 0) {
+                $prior = CustomerWalletTransaction::query()->where('customer_id', $order->customer_id)->where('id', '<', $outstanding->min('id'))
+                    ->lockForUpdate()->get(['type', 'amount'])->sum(fn ($entry) => ($entry->type === 'credit' ? 1 : -1) * (float) $entry->amount);
+                $prepaidDebt = max(0, (float) $order->paid_amount + (float) $order->wallet_amount - (float) $order->total);
+                $allowedDebt = min((float) $order->previous_balance, $prepaidDebt, max(0, -$prior));
+            }
+            if (round((float) $outstanding->sum('amount') - $keep, 2) > max(0, $balance + $allowedDebt)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['status' => ['The returned balance has already been spent; this order cannot be reopened.']]);
             }
             foreach ($wholeCredits as $credit) {

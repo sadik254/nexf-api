@@ -20,6 +20,19 @@ class WalletBucketTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_reopening_keeps_whole_order_credit_for_a_store_parcel_awaiting_return(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'pending-return-credit@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'PENDING-RETURN-CREDIT', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1000, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PENDING-RETURN-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'return_pending', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PENDING-RETURN-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->cancellationCredit($order);
+        $ledger->reverseCancellationCredit($order, [$house->id]);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(500, $ledger->creditedParcels($order)[$store->id]);
+    }
+
     public function test_overpayment_after_a_parcel_refund_only_returns_the_remaining_excess(): void
     {
         foreach ([400 => 600, 550 => 550] as $refund => $expected) {
