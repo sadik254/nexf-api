@@ -19,6 +19,26 @@ class ReturnRequestTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_uncertain_order_starts_return_with_manual_refund_destination(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'return-default-manual@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'RETURN-DEFAULT-MANUAL', 'customer_id' => $customer->id, 'claimed_at' => now(), 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $item = OrderItem::create(['order_id' => $order->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        $this->withToken($customer->createToken('test', ['customer:basic'])->plainTextToken)->postJson('/api/customers/return-requests', ['order_item_id' => $item->id, 'type' => 'refund', 'quantity' => 1, 'reason' => 'Damaged', 'refund_to' => 'balance'])->assertCreated()->assertJsonPath('refund_to', 'original');
+    }
+
+    public function test_refund_on_partial_parcel_is_not_blocked_by_another_not_received_parcel(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'zero-parcel-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'zero-parcel-buyer@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'ZERO-PARCEL', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'delivered', 'subtotal' => 600, 'total' => 600, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $partial = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'ZERO-PARCEL-1', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 300, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 300]);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'ZERO-PARCEL-2', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 300, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
+        $item = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $partial->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 300, 'unit_buying_price' => 0, 'line_subtotal' => 300, 'line_cost' => 0, 'line_profit' => 300, 'fulfillment_status' => 'delivered']);
+        $return = ReturnRequest::create(['order_id' => $order->id, 'order_item_id' => $item->id, 'customer_id' => $customer->id, 'reference' => 'RET-ZERO-PARCEL', 'type' => 'refund', 'status' => 'received', 'quantity' => 1, 'reason' => 'Damaged', 'refund_to' => 'balance']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/return-requests/{$return->id}", ['status' => 'refunded', 'refund_amount' => 100])->assertOk();
+    }
+
     public function test_uncertain_order_return_requires_manual_refund(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'uncertain-return-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

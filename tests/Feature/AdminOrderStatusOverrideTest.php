@@ -25,6 +25,7 @@ class AdminOrderStatusOverrideTest extends TestCase
     {
         [$admin, $order, $group, $item] = $this->order('confirmed');
         $order->update(['refunded_at' => now(), 'refunded_amount' => 10, 'refunded_to' => 'manual']);
+        $order->refundParcels()->create(['store_group_id' => $group->id, 'amount' => 10]);
         $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivered'])->assertUnprocessable()->assertJsonValidationErrors('status');
         $this->assertSame('confirmed', $item->fresh()->fulfillment_status);
         $this->assertSame('confirmed', $order->fresh()->status);

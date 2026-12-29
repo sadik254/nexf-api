@@ -10,6 +10,18 @@ use Tests\TestCase;
 
 class OrderSaleAllocationTest extends TestCase
 {
+    public function test_unaffected_parcel_keeps_original_item_price_when_another_is_not_received(): void
+    {
+        $order = new Order(['total' => 1800]);
+        $delivered = new OrderStoreGroup(['subtotal' => 1000, 'discount_share' => 100, 'shipping_charge' => 0, 'status' => 'delivered']); $delivered->id = 1;
+        $failed = new OrderStoreGroup(['subtotal' => 1000, 'discount_share' => 100, 'shipping_charge' => 0, 'status' => 'cancelled', 'delivery_result' => 'not_received']); $failed->id = 2;
+        $item = new OrderItem(['line_subtotal' => 1000, 'fulfillment_status' => 'delivered']); $item->id = 1;
+        $delivered->setRelation('items', collect([$item])); $failed->setRelation('items', collect());
+        $order->setRelation('storeGroups', collect([$delivered, $failed]));
+        $allocation = app(OrderSaleAllocationService::class)->allocate($order);
+        $this->assertSame(100000, $allocation['items'][1]);
+        $this->assertSame(90000, $allocation['total']);
+    }
     public function test_partial_sale_is_allocated_proportionally_and_preserves_paisa(): void
     {
         $order = new Order(['total' => 1000, 'refunded_amount' => 100]);

@@ -20,6 +20,14 @@ class WalletBucketTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_uncertain_older_order_returns_wallet_payment_but_not_unverified_manual_payment(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'older-wallet@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'OLDER-WALLET', 'customer_id' => $customer->id, 'claimed_at' => now(), 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 100, 'wallet_amount' => 200, 'wallet_reward_amount' => 200, 'subtotal' => 300, 'total' => 300, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        app(WalletLedgerService::class)->cancellationCredit($order);
+        $this->assertEquals(200, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
     public function test_rewards_are_visible_but_cannot_be_withdrawn(): void
     {
         $customer = Customer::create(['name' => 'Reward customer', 'email' => 'reward-bucket@example.test', 'password' => 'password123']);

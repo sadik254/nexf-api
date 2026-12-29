@@ -14,9 +14,10 @@ class WalletLedgerService
 {
     public function cancellationCredit(Order $order): ?CustomerWalletTransaction
     {
-        if ($order->refund_requires_manual !== false) {
+        if (! $order->customer_id) {
             return null;
         }
+        $manualOnly = $order->refund_requires_manual !== false;
         $reward = (float) ($order->wallet_reward_amount ?? 0);
         $withdrawable = (float) ($order->wallet_withdrawable_amount ?? 0);
         if ($reward <= 0 && $withdrawable <= 0) {
@@ -25,7 +26,7 @@ class WalletLedgerService
                 $reward = (float) ($order->paid_amount ?: $order->total);
             }
         }
-        if (in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at) {
+        if (! $manualOnly && in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at) {
             $withdrawable += max(0, (float) $order->paid_amount);
         }
         // Parcels a store cancelled earlier already gave their share back.
@@ -82,10 +83,13 @@ class WalletLedgerService
     public function parcelCancellationCredit(Order $order, OrderStoreGroup $group): ?CustomerWalletTransaction
     {
         $amount = round((float) $group->prepaid_amount, 2);
-        if ($amount <= 0 || $order->refund_requires_manual !== false) {
+        if ($amount <= 0 || ! $order->customer_id) {
             return null;
         }
-        $manualPaid = in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at
+        $manualOnly = $order->refund_requires_manual !== false;
+        if ($manualOnly) $amount = min($amount, max(0, (float) $order->wallet_amount - $this->parcelCredits($order)));
+        if ($amount <= 0) return null;
+        $manualPaid = ! $manualOnly && in_array($order->payment_method_code, Order::MANUAL_PAYMENT_CODES, true) && $order->payment_received_at
             ? min((float) ($order->paid_amount ?? 0), max(0, (float) $order->total - (float) ($order->wallet_amount ?? 0)))
             : 0.0;
         $paidIn = (float) ($order->wallet_withdrawable_amount ?? 0) + $manualPaid;
@@ -140,9 +144,17 @@ class WalletLedgerService
 
     public function referralReward(Customer $customer, Order $order, float $amount): ?CustomerWalletTransaction
     {
-        $existing = CustomerWalletTransaction::query()->where('customer_id', $customer->id)->where('order_id', $order->id)->where('kind', 'referral_reward')->where('type', 'credit')->first();
-        if ($existing) return $existing;
-        return $this->credit($customer, $order, 'referral_reward', $amount, "Referral reward for order {$order->order_number}", "customer:{$order->customer_id}:referral:order:{$order->id}", 'reward');
+        return DB::transaction(function () use ($customer, $order, $amount) {
+            Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            $rewards = CustomerWalletTransaction::query()->where('customer_id', $customer->id)->where('kind', 'referral_reward')->where('type', 'credit')
+                ->whereHas('order', fn ($query) => $query->withTrashed()->where('customer_id', $order->customer_id))->lockForUpdate()->get();
+            foreach ($rewards as $reward) {
+                if ((int) $reward->order_id === (int) $order->id) return $reward;
+                $recovery = \App\Models\ReferralRewardRecovery::query()->where('order_id', $reward->order_id)->lockForUpdate()->first();
+                if (! $recovery || (float) $recovery->target_amount <= 0 || (float) $recovery->recovered_reward + (float) $recovery->recovered_withdrawable < (float) $reward->amount) return null;
+            }
+            return $this->credit($customer, $order, 'referral_reward', $amount, "Referral reward for order {$order->order_number}", "customer:{$order->customer_id}:referral:order:{$order->id}", 'reward');
+        }, 3);
     }
 
     public function refundCredit(ReturnRequest $return, float $amount): void
@@ -181,8 +193,9 @@ class WalletLedgerService
             // A retry returns the existing row, so it cannot repeat the bell or recovery.
             if ($transaction->wasRecentlyCreated) {
                 if ($reward) {
-                    app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, (int) round($amount * 100));
-                    app(CashbackRecoveryService::class)->recoverAvailable($customer, (int) round($amount * 100));
+                    $budget = (int) round($amount * 100);
+                    $budget -= app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, $budget);
+                    app(CashbackRecoveryService::class)->recoverAvailable($customer, $budget);
                 }
                 app(CustomerNotificationService::class)->walletCredit($transaction);
             }

@@ -13,6 +13,43 @@ use Tests\TestCase;
 
 class ReferralRewardConcurrencyTest extends TestCase
 {
+    public function test_concurrent_deliveries_award_only_one_referral_reward(): void
+    {
+        if (getenv('NEXF229_CONCURRENCY_TEST') !== '1' || DB::connection()->getDriverName() !== 'mysql' || DB::connection()->getDatabaseName() !== 'nexf_229_test') $this->markTestSkipped('Runs only on the explicitly configured isolated MariaDB test database.');
+        $suffix = bin2hex(random_bytes(6));
+        $referrer = Customer::create(['name' => 'Referrer', 'email' => "once-referrer-{$suffix}@example.test", 'password' => 'password123']);
+        $buyer = Customer::create(['name' => 'Buyer', 'email' => "once-buyer-{$suffix}@example.test", 'password' => 'password123']);
+        $orders = collect(['a', 'b'])->map(fn ($tag) => Order::create(['order_number' => "ONCE-{$suffix}-{$tag}", 'customer_id' => $buyer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']));
+        $barrier = sys_get_temp_dir()."/nexf229-once-{$suffix}";
+        $worker = <<<'PHP'
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+while (!file_exists($argv[1])) usleep(1000);
+app(App\Services\WalletLedgerService::class)->referralReward(App\Models\Customer::findOrFail($argv[2]), App\Models\Order::findOrFail($argv[3]), 50);
+PHP;
+        $processes = [];
+        try {
+            foreach ($orders as $order) {
+                $process = proc_open([PHP_BINARY, '-r', $worker, $barrier, (string) $referrer->id, (string) $order->id], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path());
+                $this->assertIsResource($process); fclose($pipes[0]); $processes[] = [$process, $pipes];
+            }
+            touch($barrier);
+            foreach ($processes as [$process, $pipes]) {
+                $stdout = stream_get_contents($pipes[1]); fclose($pipes[1]);
+                $stderr = stream_get_contents($pipes[2]); fclose($pipes[2]);
+                $this->assertSame(0, proc_close($process), $stdout.$stderr);
+            }
+            $this->assertSame(1, CustomerWalletTransaction::where('customer_id', $referrer->id)->where('kind', 'referral_reward')->count());
+            $this->assertEquals(50, app(WalletBalanceService::class)->balance($referrer->id));
+        } finally {
+            if (is_file($barrier)) unlink($barrier);
+            CustomerWalletTransaction::where('customer_id', $referrer->id)->delete();
+            foreach ($orders as $order) $order->forceDelete();
+            $referrer->delete(); $buyer->delete();
+        }
+    }
+
     public function test_cashback_correction_and_future_reward_do_not_make_wallet_negative(): void
     {
         if (getenv('NEXF229_CONCURRENCY_TEST') !== '1' || DB::connection()->getDriverName() !== 'mysql' || DB::connection()->getDatabaseName() !== 'nexf_229_test') $this->markTestSkipped('Runs only on the explicitly configured isolated MariaDB test database.');

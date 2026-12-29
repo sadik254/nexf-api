@@ -87,8 +87,9 @@ class WalletRewardService
                 $increase = round($wanted - $awarded, 2);
                 CustomerWalletTransaction::create(['customer_id' => $customer->id, 'order_id' => $locked->id, 'type' => 'credit', 'kind' => 'cashback_correction', 'bucket' => 'reward', 'amount' => $increase, 'source_key' => 'order:'.$locked->id.':cashback-increase:'.\Illuminate\Support\Str::uuid(), 'description' => "Cashback adjustment for order {$locked->order_number}"]);
                 $awarded += $increase;
-                app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, (int) round($increase * 100));
-                app(CashbackRecoveryService::class)->recoverAvailable($customer, (int) round($increase * 100));
+                $budget = (int) round($increase * 100);
+                $budget -= app(ReferralRewardRecoveryService::class)->recoverAvailable($customer, $budget);
+                app(CashbackRecoveryService::class)->recoverAvailable($customer, $budget);
             }
             app(CashbackRecoveryService::class)->setTarget($customer, $locked->id, (int) round(max(0, $awarded - $wanted) * 100));
             return true;

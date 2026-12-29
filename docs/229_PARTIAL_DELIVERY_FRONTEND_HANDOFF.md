@@ -11,7 +11,7 @@ When an order has more than one affected parcel, staff must select the affected 
 - NEXF admin or super admin with `orders.manage`: `POST /admin/orders/{order}/groups/{group}/delivery-result`.
 - A store owner or store staff with `orders.manage`: `POST /seller/orders/{order}/groups/{group}/delivery-result` for a parcel that the store itself ships. In a shared delivery group, this is the shipping main store.
 
-Both receive `{ "collected_amount": 130 }` and return `{ "order": ... }`. The seller receives its scoped order view. A store can enter the amount once; NEXF can correct it afterward. The value must be between zero and the parcel's `cod_amount`. Show validation errors on `collected_amount` or `status`. A zero-COD parcel records zero automatically. A partial can become `not_received` based on the API's rule. A correction after a refund is accepted only if the overall order status does not change.
+Both receive `{ "collected_amount": 130 }` and return `{ "order": ... }`. The seller receives its scoped order view. A store can enter the amount once; NEXF can correct it afterward. The value must be between zero and the parcel's `cod_amount`. Show validation errors on `collected_amount` or `status`. A zero-COD parcel records zero automatically. A partial can become `not_received` based on the API's rule. A correction cannot change the status of a parcel selected in `refund_parcels`; other parcels can continue through fulfilment.
 
 ## Refunds and wallet
 
@@ -27,6 +27,8 @@ Cashback overpayments are recovered from available balance and then future rewar
 
 Original order and item prices, quantities and totals remain checkout snapshots. For orders with courier results, list and detail responses expose `sale_calculation_pending` on the order, `realized_sale_amount` on each visible item and `realized_shipping_amount` on each visible parcel. A null value means unknown; do not replace it with the original amount or show it as zero. A `not_received` parcel has zero realized sale and shipping and is not pending. Known parcels remain usable when another is unknown. Update the Orders sheet to use these calculated amounts for courier outcomes while retaining the original prices and quantities for order history.
 
+Only fully delivered parcels count their units toward reseller monthly targets. Units from partial and not-received parcels are excluded, because the courier does not identify which items were kept.
+
 ## Historical results
 
-After review and deployment, `php artisan courier:backfill-results` is a read-only preview; `--invoice=NEXF-00021-NEXF` limits it to one exact invoice. `--apply` changes results and statuses but must not change historical rewards, wallet balances, send notices or fire ad events. Old partial amounts remain unknown until manually entered. An old store parcel retains its pre-backfill payout until its amount is entered. Review the command output before any production application; the known panel amounts are NEXF-00009: 0, NEXF-00021: 730, NEXF-00038: 130.
+After review and deployment, `php artisan courier:backfill-results` is a read-only preview; it prints current statuses and skips parcels that may have been manually corrected. `--invoice=NEXF-00021-NEXF` limits it to one exact invoice and allows a manually corrected parcel to be applied after review. `--apply` changes results and statuses but must not change historical rewards, wallet balances, send notices or fire ad events. Old partial amounts remain unknown until manually entered. An old store parcel retains its pre-backfill payout until its amount is entered. Review the command output before any production application; the known panel amounts are NEXF-00009: 0, NEXF-00021: 730, NEXF-00038: 130.

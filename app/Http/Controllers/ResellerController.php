@@ -219,7 +219,7 @@ class ResellerController extends Controller
         $totals = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')->where('orders.reseller_id', $reseller->id)->whereBetween('orders.created_at', [$from, $to])->whereIn('orders.status', ['delivered', 'completed'])
             ->selectRaw('COALESCE(SUM(order_items.quantity), 0) units, COALESCE(SUM(order_items.line_subtotal), 0) sales, COALESCE(SUM(order_items.line_subtotal * COALESCE(orders.reseller_commission_rate, ?)/100), 0) commission, COALESCE(MAX(orders.reseller_monthly_target), ?) target', [$reseller->commission_rate, $reseller->monthly_target])->first();
         $adjustment = app(\App\Services\ResellerSaleAdjustmentService::class)->forPeriod($reseller, $from, $to);
-        $units = (int) $totals->units; $sales = (float) $totals->sales + $adjustment['sales'];
+        $units = max(0, (int) $totals->units + $adjustment['units']); $sales = (float) $totals->sales + $adjustment['sales'];
         $commission = (float) $totals->commission + $adjustment['commission'];
         $reseller->setAttribute('units_this_month', $units);
         $reseller->setAttribute('sales_this_month', round($sales, 2));

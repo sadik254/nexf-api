@@ -29,8 +29,7 @@ class PreviousBalanceService
             } elseif ($confirmed && $locked->payment_status !== 'paid') {
                 $confirmed = $locked->payment_received_at ? (float) $locked->paid_amount : 0.0;
                 $fullPrepayment = $confirmed + (float) $locked->wallet_amount >= (float) $locked->total + (float) $locked->previous_balance;
-                $courierCollected = strtolower((string) $parcel->courier_status) === 'delivered'
-                    && (float) $parcel->cod_amount >= (float) $parcel->previous_balance;
+                $courierCollected = $parcel->status === 'delivered' && (float) $parcel->cod_amount >= (float) $parcel->previous_balance;
                 $confirmed = $fullPrepayment || $courierCollected;
             }
             if ($existing && (int) $existing->customer_id !== (int) $locked->customer_id) $confirmed = false;

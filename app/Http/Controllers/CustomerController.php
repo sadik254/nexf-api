@@ -49,14 +49,22 @@ class CustomerController extends Controller
             ->with('defaultAddress:customer_id,line,area,district')
             ->withCount('orders')
             ->withCount(['orders as received_orders_count' => fn ($orders) => $orders->whereIn('status', ['delivered', 'completed'])])
-            ->withCount(['orders as failed_orders_count' => fn ($orders) => $orders->whereHas('storeGroups', fn ($groups) => $groups->where('delivery_result', 'not_received'))])
+            ->withCount(['orders as failed_orders_count' => fn ($orders) => $orders->where('status', 'cancelled')->whereHas('storeGroups', fn ($groups) => $groups->where('delivery_result', 'not_received'))])
             ->withCount(['orders as pending_orders_count' => fn ($orders) => $orders->whereNotIn('status', ['delivered', 'completed', 'cancelled', 'refused'])])
             ->withSum(['orders as total_spent' => fn ($orders) => $orders->where('status', '!=', 'cancelled')], 'total')
             ->latest()
             ->paginate($perPage);
 
-        $customers->getCollection()->each(function (Customer $customer): void {
+        $adjustments = [];
+        $changedOrders = \App\Models\Order::query()->whereIn('customer_id', $customers->getCollection()->modelKeys())->where('status', '!=', 'cancelled')
+            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))->with(['storeGroups.items', 'refundParcels'])->get();
+        foreach ($changedOrders as $order) {
+            $value = app(\App\Services\OrderSaleAllocationService::class)->allocate($order)['total'] / 100;
+            $adjustments[$order->customer_id] = ($adjustments[$order->customer_id] ?? 0) + $value - (float) $order->total;
+        }
+        $customers->getCollection()->each(function (Customer $customer) use ($adjustments): void {
             $this->appendDefaultAddress($customer);
+            $customer->setAttribute('total_spent', round((float) $customer->total_spent + ($adjustments[$customer->id] ?? 0), 2));
             $customer->setAttribute('balance_owed', round(max(0, -(float) $customer->getAttribute('wallet_net_balance')), 2));
             $customer->makeHidden('wallet_net_balance');
         });

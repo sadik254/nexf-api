@@ -28,6 +28,12 @@ class ReferralRewardRecoveryService
                 $recovery->update(['target_amount' => $original->amount]);
                 if ($newRecovery) $this->recoverOne($customer, $recovery, PHP_INT_MAX);
             } elseif ($recovery && (float) $recovery->target_amount > 0 && in_array($lockedOrder->status, ['delivered', 'completed'], true)) {
+                $otherRewards = CustomerWalletTransaction::query()->where('customer_id', $customer->id)->where('kind', 'referral_reward')->where('type', 'credit')
+                    ->where('order_id', '!=', $lockedOrder->id)->whereHas('order', fn ($query) => $query->withTrashed()->where('customer_id', $lockedOrder->customer_id))->get();
+                foreach ($otherRewards as $other) {
+                    $otherRecovery = ReferralRewardRecovery::query()->where('order_id', $other->order_id)->first();
+                    if (! $otherRecovery || (float) $otherRecovery->target_amount <= 0 || (float) $otherRecovery->recovered_reward + (float) $otherRecovery->recovered_withdrawable < (float) $other->amount) return;
+                }
                 $restored = 0;
                 foreach (['reward' => 'recovered_reward', 'withdrawable' => 'recovered_withdrawable'] as $bucket => $column) {
                     $paisa = (int) round((float) $recovery->$column * 100);
@@ -42,13 +48,15 @@ class ReferralRewardRecoveryService
     }
 
     /** Caller must hold the customer lock and be in a transaction. Budget is paisa. */
-    public function recoverAvailable(Customer $customer, int $budgetPaisa): void
+    public function recoverAvailable(Customer $customer, int $budgetPaisa): int
     {
+        $starting = $budgetPaisa;
         $recoveries = ReferralRewardRecovery::query()->where('customer_id', $customer->id)->where('target_amount', '>', 0)->orderBy('id')->lockForUpdate()->get();
         foreach ($recoveries as $recovery) {
             $budgetPaisa -= $this->recoverOne($customer, $recovery, $budgetPaisa);
             if ($budgetPaisa <= 0) break;
         }
+        return $starting - $budgetPaisa;
     }
 
     private function recoverOne(Customer $customer, ReferralRewardRecovery $recovery, int $budgetPaisa): int

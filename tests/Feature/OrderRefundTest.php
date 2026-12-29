@@ -14,6 +14,17 @@ class OrderRefundTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_delivered_or_already_refunded_order_can_be_removed_after_payment_review(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'delete-finished@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        foreach ([['delivered', null], ['cancelled', now()]] as $index => [$status, $refunded]) {
+            $order = Order::create(['order_number' => 'FINISHED-DELETE-'.$index, 'status' => $status, 'payment_status' => 'paid', 'payment_method_code' => 'bkash', 'paid_amount' => 500, 'refunded_at' => $refunded, 'refunded_amount' => $refunded ? 370 : null, 'subtotal' => 500, 'total' => 500, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+            $this->withToken($token)->postJson("/api/admin/orders/{$order->id}/delete")->assertOk();
+            $this->assertNotNull($order->fresh()->deleted_at);
+        }
+    }
+
     public function test_multiple_affected_parcels_require_explicit_refund_allocation(): void
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'parcel-refund@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
@@ -45,6 +56,16 @@ class OrderRefundTest extends TestCase
         $order->claimed_at = now();
         $order->created_at = now()->subDay();
         $this->assertTrue($order->refund_requires_manual);
+    }
+
+    public function test_refunding_historical_result_does_not_create_cashback(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'historic-refund@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'historic-refund-buyer@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'HISTORIC-REFUND', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'delivered', 'payment_status' => 'paid', 'payment_method_code' => 'bkash', 'paid_amount' => 600, 'subtotal' => 600, 'total' => 600, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'HISTORIC-REFUND-1', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 600, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 300, 'historical_delivery_result' => true]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/refunded", ['amount' => 100])->assertOk();
+        $this->assertDatabaseMissing('customer_wallet_transactions', ['order_id' => $order->id, 'kind' => 'cashback']);
     }
 
     public function test_order_with_unchecked_payment_or_unrefunded_prepayment_cannot_be_deleted(): void

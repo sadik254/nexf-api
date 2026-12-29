@@ -83,7 +83,7 @@ class ReturnRequestController extends Controller
                 throw ValidationException::withMessages(['order_item_id' => ['This order item already has a return or exchange request.']]);
             }
             $order = $lockedItem->order;
-            $return = ReturnRequest::create(['order_item_id' => $lockedItem->id, 'order_id' => $lockedItem->order_id, 'customer_id' => $customer->id, 'seller_id' => $lockedItem->seller_id, 'support_ticket_id' => $data['support_ticket_id'] ?? null, 'submission_reference' => $data['submission_reference'] ?? null, 'type' => $data['type'], 'status' => 'requested', 'quantity' => $data['quantity'], 'reason' => trim($data['reason']), 'refund_to' => $data['refund_to'] ?? 'balance', 'attachments' => $data['attachments'] ?? [], 'return_address_name' => $order->shipping_name, 'return_address_phone' => $order->shipping_phone, 'return_address_email' => $order->shipping_email, 'return_address' => $order->shipping_address, 'return_address_area' => $order->shipping_area, 'return_address_district' => $order->shipping_district] + $this->routing($lockedItem));
+            $return = ReturnRequest::create(['order_item_id' => $lockedItem->id, 'order_id' => $lockedItem->order_id, 'customer_id' => $customer->id, 'seller_id' => $lockedItem->seller_id, 'support_ticket_id' => $data['support_ticket_id'] ?? null, 'submission_reference' => $data['submission_reference'] ?? null, 'type' => $data['type'], 'status' => 'requested', 'quantity' => $data['quantity'], 'reason' => trim($data['reason']), 'refund_to' => $order->refund_requires_manual ? 'original' : ($data['refund_to'] ?? 'balance'), 'attachments' => $data['attachments'] ?? [], 'return_address_name' => $order->shipping_name, 'return_address_phone' => $order->shipping_phone, 'return_address_email' => $order->shipping_email, 'return_address' => $order->shipping_address, 'return_address_area' => $order->shipping_area, 'return_address_district' => $order->shipping_district] + $this->routing($lockedItem));
             $return->update(['reference' => 'RET-' . str_pad((string) $return->id, 5, '0', STR_PAD_LEFT)]);
             return $return;
         });
@@ -129,7 +129,7 @@ class ReturnRequestController extends Controller
                     'order_item_id' => $item->id, 'order_id' => $order->id, 'customer_id' => $customer->id,
                     'seller_id' => $item->seller_id, 'support_ticket_id' => $ticket?->id,
                     'type' => $data['type'], 'status' => 'requested', 'quantity' => $line['quantity'],
-                    'reason' => trim($data['reason']), 'refund_to' => $data['refund_to'] ?? 'balance',
+                    'reason' => trim($data['reason']), 'refund_to' => $order->refund_requires_manual ? 'original' : ($data['refund_to'] ?? 'balance'),
                     'attachments' => $data['attachments'] ?? [], 'return_address_name' => $order->shipping_name,
                     'return_address_phone' => $order->shipping_phone, 'return_address_email' => $order->shipping_email,
                     'return_address' => $order->shipping_address, 'return_address_area' => $order->shipping_area,
@@ -229,7 +229,7 @@ class ReturnRequestController extends Controller
                 $groups = $order->storeGroups()->get();
                 if ($groups->contains(fn ($group) => $group->delivery_result === 'partial')) {
                     $sales = $groups->map(fn ($group) => app(\App\Services\ParcelSaleValueService::class)->grossPaisa($group));
-                    if ($sales->contains(null)) {
+                    if ($sales->containsStrict(null)) {
                         throw ValidationException::withMessages(['refund_amount' => ['Enter the collected amount for each partial parcel before refunding this return.']]);
                     }
                     $previous = (float) ReturnRequest::query()->where('order_id', $order->id)->where('status', 'refunded')->whereKeyNot($lockedReturn->id)->sum('refund_amount');

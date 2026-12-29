@@ -230,6 +230,13 @@ class PartnerPayoutController extends Controller
                 }
                 if ((float) $group->cod_amount > 0) $rows->push($row('cod-' . $group->id, 'cod', $group->number, $group->delivered_at, 0, (float) $group->cod_amount, false, $group->order?->order_number));
             }
+            $notReceived = OrderStoreGroup::query()->with(['order:id,order_number', 'order.refundParcels'])->where('seller_id', $owner->id)->where('ships_by', 'seller')->where('delivery_result', 'not_received')->whereNotNull('delivery_result_at')->get();
+            foreach ($notReceived as $group) {
+                if ((float) $group->cod_amount > 0 && $group->collected_amount === null) continue;
+                $refunded = (float) ($group->order?->refundParcels?->firstWhere('store_group_id', $group->id)?->amount ?? 0);
+                $shipping = min(max(0, (float) $group->shipping_charge - (float) $group->collected_amount), max(0, (float) $group->prepaid_amount - $refunded));
+                if ($shipping > 0) $rows->push($row('delivery-'.$group->id, 'delivery', $group->number, $group->delivery_result_at, $shipping, 0, true, $group->order?->order_number));
+            }
             // Refunds NEXF paid out on the store's returns come back off its earnings.
             $refunds = ReturnRequest::query()->with(['item:id,commission_rate', 'order:id,order_number'])->where('seller_id', $owner->id)->where('status', 'refunded')->where(fn ($query) => $query->where('refund_to', 'balance')->orWhere(fn ($manual) => $manual->where('refund_to', 'original')->where('manual_refund_deductible', true)))->whereNotNull('completed_at')->get();
             foreach ($refunds as $return) {
@@ -243,7 +250,7 @@ class PartnerPayoutController extends Controller
             $from = $month->copy()->startOfMonth(); $to = $month->copy()->endOfMonth();
             $totals = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')->where('orders.reseller_id', $owner->id)->whereBetween('orders.created_at', [$from, $to])->whereIn('orders.status', ['delivered', 'completed'])->selectRaw('COALESCE(SUM(order_items.quantity), 0) units, COALESCE(SUM(order_items.line_subtotal), 0) sales, COALESCE(SUM(order_items.line_subtotal * COALESCE(orders.reseller_commission_rate, ?)/100), 0) commission, COALESCE(MAX(orders.reseller_monthly_target), ?) target', [$owner->commission_rate, $owner->monthly_target])->first();
             $adjustment = app(\App\Services\ResellerSaleAdjustmentService::class)->forPeriod($owner, $from, $to);
-            $amount = (int) $totals->units >= (int) $totals->target ? round((float) $totals->commission + $adjustment['commission'], 2) : 0;
+            $amount = max(0, (int) $totals->units + $adjustment['units']) >= (int) $totals->target ? round((float) $totals->commission + $adjustment['commission'], 2) : 0;
             if ($amount > 0) $months[] = ['id' => 'month-' . $from->format('Y-m'), 'month' => $from->format('Y-m'), 'amount' => $amount, 'state' => $from->lt(now()->startOfMonth()) ? 'settled' : 'settling'];
         }
         return array_reverse($months);

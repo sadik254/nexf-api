@@ -17,6 +17,35 @@ class ReferralRewardRecoveryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_referral_and_cashback_recoveries_share_each_new_reward_once(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'shared-recovery@example.test', 'password' => 'password123']);
+        $first = Order::create(['order_number' => 'SHARED-RECOVERY-1', 'customer_id' => $customer->id, 'status' => 'cancelled', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $second = Order::create(['order_number' => 'SHARED-RECOVERY-2', 'customer_id' => $customer->id, 'status' => 'cancelled', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $future = Order::create(['order_number' => 'SHARED-RECOVERY-3', 'customer_id' => $customer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        ReferralRewardRecovery::create(['order_id' => $first->id, 'customer_id' => $customer->id, 'target_amount' => 50]);
+        \Illuminate\Support\Facades\DB::table('cashback_recoveries')->insert(['order_id' => $second->id, 'customer_id' => $customer->id, 'target_amount' => 50, 'created_at' => now(), 'updated_at' => now()]);
+        app(WalletLedgerService::class)->cashback($customer, $future, 50);
+        $this->assertEquals(0, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(50, ReferralRewardRecovery::where('order_id', $first->id)->value('recovered_reward'));
+        $this->assertEquals(0, \Illuminate\Support\Facades\DB::table('cashback_recoveries')->where('order_id', $second->id)->value('recovered_reward'));
+    }
+
+    public function test_only_one_referral_reward_when_second_order_is_delivered_first(): void
+    {
+        \App\Models\SiteSetting::create(['key' => 'wallet_rewards', 'payload' => ['cashback_enabled' => false, 'referral_enabled' => true, 'referral_amount' => 50]]);
+        $referrer = Customer::create(['name' => 'Referrer', 'email' => 'outoforder-referrer@example.test', 'password' => 'password123']);
+        $buyer = Customer::create(['name' => 'Buyer', 'email' => 'outoforder-buyer@example.test', 'password' => 'password123', 'referred_by_customer_id' => $referrer->id]);
+        $first = Order::create(['order_number' => 'REF-FIRST', 'customer_id' => $buyer->id, 'status' => 'shipped', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $second = Order::create(['order_number' => 'REF-SECOND', 'customer_id' => $buyer->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $service = app(\App\Services\WalletRewardService::class);
+        $service->orderDelivered($second);
+        $first->update(['status' => 'delivered']);
+        $service->orderDelivered($first);
+        $this->assertSame(1, CustomerWalletTransaction::where('customer_id', $referrer->id)->where('kind', 'referral_reward')->count());
+        $this->assertEquals(50, app(WalletBalanceService::class)->balance($referrer->id));
+    }
+
     public function test_later_delivered_order_can_earn_referral_after_first_is_not_received(): void
     {
         \App\Models\SiteSetting::create(['key' => 'wallet_rewards', 'payload' => ['cashback_enabled' => false, 'referral_enabled' => true, 'referral_amount' => 50]]);
@@ -33,6 +62,10 @@ class ReferralRewardRecoveryTest extends TestCase
         $rewards->orderDelivered($later);
         $rewards->orderDelivered($later);
         $this->assertSame(2, CustomerWalletTransaction::where('customer_id', $referrer->id)->where('kind', 'referral_reward')->count());
+        $this->assertEquals(50, app(WalletBalanceService::class)->balance($referrer->id));
+        $first->update(['status' => 'delivered']);
+        $group->update(['delivery_result' => null, 'status' => 'delivered']);
+        app(ReferralRewardRecoveryService::class)->reconcile($first);
         $this->assertEquals(50, app(WalletBalanceService::class)->balance($referrer->id));
     }
 

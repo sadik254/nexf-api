@@ -51,7 +51,7 @@ class NegativeWalletBalanceTest extends TestCase
         $parcel = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'ships_by' => 'nexf', 'status' => 'delivered', 'number' => 'COD-DEBT-NEXF', 'store_name' => 'House', 'subtotal' => 730, 'shipping_charge' => 0, 'previous_balance' => 100, 'cod_amount' => 830]);
         $service = app(PreviousBalanceService::class);
         $service->creditWhenCollected($order);
-        $this->assertEquals(-100, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertEquals(0, app(WalletBalanceService::class)->balance($customer->id));
         $parcel->update(['courier_status' => 'delivered']);
         $service->creditWhenCollected($order);
         $this->assertEquals(0, app(WalletBalanceService::class)->balance($customer->id));

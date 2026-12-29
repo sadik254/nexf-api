@@ -12,6 +12,31 @@ class SteadfastDeliveryResultTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_historic_backfill_skips_manually_corrected_parcel_unless_selected(): void
+    {
+        [$order, $group, $item] = $this->parcel('MANUAL-CORRECTION');
+        $item->update(['fulfillment_status' => 'delivered', 'delivered_at' => now()]);
+        $order->update(['status' => 'delivered']);
+        \App\Models\CourierWebhookEvent::create(['provider' => 'steadfast', 'notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id, 'event_hash' => str_repeat('d', 64), 'payload' => ['status' => 'cancelled']]);
+        $this->artisan('courier:backfill-results', ['--apply' => true])->assertSuccessful();
+        $this->assertSame('delivered', $item->fresh()->fulfillment_status);
+        $this->assertNull($group->fresh()->delivery_result);
+        $this->artisan('courier:backfill-results', ['--apply' => true, '--invoice' => $group->courier_invoice])->assertSuccessful();
+        $this->assertSame('not_received', $group->fresh()->delivery_result);
+    }
+
+    public function test_refund_on_another_parcel_does_not_block_webhook(): void
+    {
+        [$order, $group, $item] = $this->parcel('REFUND-OTHER');
+        $refunded = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'REFUND-OTHER-2', 'store_name' => 'Other', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 100, 'shipping_charge' => 0, 'delivery_result' => 'partial', 'collected_amount' => 100]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $refunded->id, 'product_name' => 'Other', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        $order->update(['refunded_at' => now(), 'refunded_amount' => 20]);
+        $order->refundParcels()->create(['store_group_id' => $refunded->id, 'amount' => 20]);
+        $this->event($group, 'delivered', 730)->assertOk();
+        $this->assertSame('delivered', $item->fresh()->fulfillment_status);
+        $this->assertSame('delivered', $order->fresh()->status);
+    }
+
     public function test_partial_webhook_never_treats_cod_amount_as_collected(): void
     {
         [$order, $group, $item] = $this->parcel('PARTIAL');
@@ -35,6 +60,20 @@ class SteadfastDeliveryResultTest extends TestCase
         $cancelled->update(['collected_amount' => 100]);
         $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', ['notification_type' => 'delivery_status', 'invoice' => $cancelled->courier_invoice, 'consignment_id' => $cancelled->courier_consignment_id, 'status' => 'cancelled', 'updated_at' => now()->addMinute()->setTimezone('Asia/Dhaka')->format('Y-m-d H:i:s')])->assertOk();
         $this->assertEquals(100, $cancelled->fresh()->collected_amount);
+    }
+
+    public function test_prepaid_cancelled_parcel_can_later_become_partial(): void
+    {
+        [$order, $group, $item] = $this->parcel('CANCEL-PARTIAL');
+        $group->update(['cod_amount' => 0, 'prepaid_amount' => 500]);
+        $common = ['notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id];
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'cancelled', 'updated_at' => '2026-12-19 12:00:00'])->assertOk();
+        $this->assertSame('not_received', $group->fresh()->delivery_result);
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered', 'updated_at' => '2026-12-20 12:00:00'])->assertOk();
+        $this->assertSame('partial', $group->fresh()->delivery_result);
+        $this->assertEquals(0, $group->fresh()->collected_amount);
+        $this->assertSame('delivered', $item->fresh()->fulfillment_status);
+        $this->assertSame('delivered', $order->fresh()->status);
     }
 
     public function test_courier_cancellation_does_not_restore_stock_or_credit_the_customer(): void

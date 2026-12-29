@@ -16,6 +16,20 @@ class PartnerPayoutTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_not_received_store_parcel_gets_only_prepaid_delivery_remaining_after_refund(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'kept-delivery@example.test', 'store_name' => 'Store', 'store_slug' => 'kept-delivery', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'KEPT-DELIVERY', 'status' => 'cancelled', 'subtotal' => 500, 'total' => 630, 'refunded_amount' => 370, 'refunded_at' => now(), 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'KEPT-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 130, 'prepaid_amount' => 500, 'cod_amount' => 130, 'delivery_result' => 'not_received', 'delivery_result_at' => now(), 'collected_amount' => null]);
+        $order->refundParcels()->create(['store_group_id' => $group->id, 'amount' => 370]);
+        $token = $seller->createToken('test', ['seller'])->plainTextToken;
+        $this->assertCount(0, $this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $group->update(['collected_amount' => 0]);
+        $rows = collect($this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(130, $rows->where('kind', 'delivery')->sum('net'));
+        $this->assertCount(0, $rows->where('kind', 'cod'));
+    }
+
     public function test_historical_partial_keeps_only_existing_payout_rows_until_amount_is_entered(): void
     {
         $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'historic-payout@example.test', 'store_name' => 'Store', 'store_slug' => 'historic-payout', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 0]);

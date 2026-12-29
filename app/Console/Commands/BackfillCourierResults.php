@@ -33,6 +33,15 @@ class BackfillCourierResults extends Command
             $group = OrderStoreGroup::query()->where('courier_invoice', $invoice)
                 ->where('courier_consignment_id', (string) $event->consignment_id)->first();
             if (! $group || ! in_array($status, ['partial_delivered', 'cancelled', 'delivered'], true)) { $counts['skipped']++; continue; }
+            $current = $group->items()->pluck('fulfillment_status')->unique()->values();
+            $expected = $status === 'cancelled' ? 'return_pending' : ($status === 'partial_delivered' ? 'shipped' : 'delivered');
+            $this->line("{$invoice}: current ".$current->implode(', ')."; courier {$status}");
+            $allowed = $status === 'delivered' ? ['shipped', 'delivered'] : [$expected];
+            if (! $this->option('invoice') && $current->contains(fn ($itemStatus) => ! in_array($itemStatus, $allowed, true))) {
+                $this->warn("{$invoice}: skipped because the parcel may have been corrected manually.");
+                $counts['skipped']++;
+                continue;
+            }
             $result = $status === 'cancelled' ? 'not_received' : ($status === 'partial_delivered' ? 'partial' : null);
             if ($status === 'partial_delivered' && $group->cod_amount !== null && (float) $group->cod_amount === 0.0) {
                 $result = app(\App\Services\CourierDeliveryResultService::class)->classify($status, (int) round((float) $group->prepaid_amount * 100), 0, (int) round((float) (\App\Models\ShippingMethod::query()->where('is_active', true)->max('charge') ?? 0) * 100));

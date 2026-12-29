@@ -14,6 +14,18 @@ class ManualDeliveryResultTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_entering_collection_keeps_existing_courier_cancellation_date(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'old-cancelled@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $at = now()->subDays(10)->startOfSecond();
+        $order = Order::create(['order_number' => 'OLD-CANCELLED', 'status' => 'cancelled', 'cancelled_by' => 'courier', 'cancelled_at' => $at, 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'OLD-CANCELLED-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 100, 'shipping_charge' => 0, 'cod_amount' => 100, 'delivery_result' => 'not_received', 'delivery_result_at' => $at, 'courier_status' => 'cancelled', 'cancelled_by' => 'courier', 'cancelled_at' => $at]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'cancelled']);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result", ['collected_amount' => 0])->assertOk();
+        $this->assertSame($at->toISOString(), $order->fresh()->cancelled_at->toISOString());
+        $this->assertSame($at->toISOString(), $group->fresh()->cancelled_at->toISOString());
+    }
+
     public function test_store_can_enter_its_parcel_amount_once(): void
     {
         $seller = \App\Models\Seller::create(['seller_name' => 'Seller', 'email' => 'result-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'result-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
@@ -51,12 +63,15 @@ class ManualDeliveryResultTest extends TestCase
         ShippingMethod::create(['name' => 'Highest', 'code' => 'highest', 'charge' => 130, 'currency' => 'BDT', 'is_active' => true]);
         $order = Order::create(['order_number' => 'PARTIAL-TEST', 'status' => 'shipped', 'payment_status' => 'unpaid', 'subtotal' => 730, 'total' => 730, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
         $group = OrderStoreGroup::create(['order_id' => $order->id, 'ships_by' => 'nexf', 'status' => 'shipped', 'number' => 'PARTIAL-TEST-NEXF', 'store_name' => 'House', 'subtotal' => 730, 'shipping_charge' => 0, 'prepaid_amount' => 0, 'cod_amount' => 730, 'courier_status' => 'partial_delivered', 'delivery_result' => 'partial']);
-        $item = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 730, 'unit_buying_price' => 0, 'line_subtotal' => 730, 'line_cost' => 0, 'line_profit' => 730, 'fulfillment_status' => 'shipped']);
+        $item = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 730, 'unit_buying_price' => 0, 'line_subtotal' => 730, 'line_cost' => 0, 'line_profit' => 730, 'fulfillment_status' => 'shipped', 'delivered_at' => now()->subDays(10)]);
+        $deliveryDate = $item->delivered_at->toISOString();
         $cancelled = OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Cancelled earlier', 'quantity' => 1, 'unit_selling_price' => 0, 'unit_buying_price' => 0, 'line_subtotal' => 0, 'line_cost' => 0, 'line_profit' => 0, 'fulfillment_status' => 'cancelled']);
         $url = "/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result";
         $staff = Admin::create(['name' => 'Staff', 'email' => 'delivery-result-staff@example.test', 'password' => 'password123', 'role' => 'staff', 'is_active' => true]);
         $this->withToken($staff->createToken('test', ['admin'])->plainTextToken)->postJson($url, ['collected_amount' => 130])->assertForbidden();
         $this->withToken($token)->postJson($url, ['collected_amount' => 731])->assertUnprocessable()->assertJsonValidationErrors('collected_amount');
+        $this->withToken($token)->postJson($url, ['collected_amount' => 730])->assertOk();
+        $this->assertSame($deliveryDate, $item->fresh()->delivered_at->toISOString());
         $this->withToken($token)->postJson($url, ['collected_amount' => 130])->assertOk()->assertJsonPath('order.status', 'cancelled');
         $this->assertSame('not_received', $group->fresh()->delivery_result);
         $this->assertSame('courier', $order->fresh()->cancelled_by);
@@ -65,6 +80,7 @@ class ManualDeliveryResultTest extends TestCase
         $this->assertSame('delivered', $item->fresh()->fulfillment_status);
         $this->assertSame('cancelled', $cancelled->fresh()->fulfillment_status);
         $order->update(['refunded_at' => now(), 'refunded_amount' => 500]);
+        $order->refundParcels()->create(['store_group_id' => $group->id, 'amount' => 500]);
         $this->withToken($token)->postJson($url, ['collected_amount' => 400])->assertOk();
         $this->assertEquals(400, $group->fresh()->collected_amount);
         $this->withToken($token)->postJson($url, ['collected_amount' => 130])->assertUnprocessable()->assertJsonValidationErrors('status');

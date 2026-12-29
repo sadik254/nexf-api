@@ -40,6 +40,10 @@ class OrderSaleAllocationService
             foreach ($group->items as $item) $items[$item->id] = 0;
             $weights = $group->items->filter(fn ($item) => ! in_array($item->fulfillment_status, ['cancelled', 'returned'], true))
                 ->mapWithKeys(fn ($item) => [$item->id => max(0, (int) round((float) $item->line_subtotal * 100))])->all();
+            if ($group->delivery_result === null && ! isset($refundShares[$group->id]) && ! in_array($group->status, ['cancelled', 'returned'], true)) {
+                foreach ($weights as $id => $amount) $items[$id] = $amount;
+                continue;
+            }
             foreach (app(PartialDeliveryAccountingService::class)->allocate($available - $shipping[$group->id], $weights) as $id => $amount) $items[$id] = $amount;
         }
         return ['items' => $items, 'shipping' => $shipping, 'total' => $total, 'unknown' => $unknown, 'pending_groups' => $pendingGroups];

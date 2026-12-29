@@ -266,11 +266,13 @@ class ManualPaymentTest extends TestCase
     {
         $admin = Admin::create(['name' => 'Admin', 'email' => 'paid-cancelled@example.test', 'password' => 'password123', 'role' => 'super_admin']);
         $order = $this->order(PaymentMethod::where('code', 'bkash')->firstOrFail(), 'bkash');
-        $order->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'customer']);
+        $order->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => 'customer', 'payment_sender' => '01712345678']);
         $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}", ['paid_amount' => 100, 'payment_sender' => '01712345678', 'payment_reference' => 'TX-1'])
             ->assertOk()->assertJsonPath('order.status', 'cancelled')->assertJsonPath('order.payment_sender', '01712345678');
         $this->assertEquals(100, $order->fresh()->paid_amount);
         $this->assertDatabaseHas('audit_logs', ['actor_id' => $admin->id, 'action' => 'payment.confirmed', 'subject_id' => $order->id]);
+        $log = \App\Models\AuditLog::where('actor_id', $admin->id)->where('action', 'payment.confirmed')->where('subject_id', $order->id)->firstOrFail();
+        $this->assertTrue(collect($log->changes)->contains(fn ($change) => strtolower($change['label'] ?? '') === 'payment sender' && ($change['to'] ?? null) === '01712345678'));
     }
 
     private function order(PaymentMethod $method, string $code): Order

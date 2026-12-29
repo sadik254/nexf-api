@@ -77,7 +77,7 @@ class OrderRefundController extends Controller
             $locked->update(['refunded_at' => $locked->refunded_at ?? now(), 'refunded_amount' => $amountPaisa / 100, 'refunded_to' => $accountRefund ? 'balance' : 'manual', 'refunded_method' => $accountRefund ? null : $data['method'], 'refunded_number' => $accountRefund ? null : $data['number'], 'refunded_reference' => $accountRefund ? null : ($data['reference'] ?? null)]);
             $locked->refundParcels()->delete();
             foreach ($parts ?? [] as $part) $locked->refundParcels()->create(['store_group_id' => $part['group_id'], 'amount' => $part['amount']]);
-            app(\App\Services\WalletRewardService::class)->reconcileCashback($locked);
+            if (! $locked->storeGroups()->where('historical_delivery_result', true)->exists()) app(\App\Services\WalletRewardService::class)->reconcileCashback($locked);
             $updated = $locked->fresh()->load(['items', 'storeGroups']);
             $updated->setAttribute('refund_parcels', $locked->refundParcels()->get(['store_group_id', 'amount'])->map(fn ($part) => ['group_id' => $part->store_group_id, 'amount' => (float) $part->amount])->all());
             app(\App\Services\OrderSalePresentationService::class)->attach(collect([$updated]));
@@ -100,7 +100,7 @@ class OrderRefundController extends Controller
             }
             $locked->update(['refunded_at' => null, 'refunded_amount' => null, 'refunded_to' => null, 'refunded_method' => null, 'refunded_number' => null, 'refunded_reference' => null]);
             $locked->refundParcels()->delete();
-            app(\App\Services\WalletRewardService::class)->reconcileCashback($locked);
+            if (! $locked->storeGroups()->where('historical_delivery_result', true)->exists()) app(\App\Services\WalletRewardService::class)->reconcileCashback($locked);
             $updated = $locked->fresh()->load(['items', 'storeGroups']);
             $updated->setAttribute('refund_parcels', []);
             app(\App\Services\OrderSalePresentationService::class)->attach(collect([$updated]));
