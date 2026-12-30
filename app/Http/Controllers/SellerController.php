@@ -70,7 +70,31 @@ class SellerController extends Controller
         }
 
         $page = $query->paginate($perPage);
+        $sellerIds = $page->getCollection()->modelKeys();
+        $currentDeltas = $priorDeltas = $dailyDeltas = [];
+        $periodFrom = isset($period['from']) ? \Carbon\CarbonImmutable::parse($period['from'])->startOfDay() : null;
+        $periodTo = isset($period['to']) ? \Carbon\CarbonImmutable::parse($period['to'])->endOfDay() : null;
+        $priorFrom = $periodFrom && $periodTo ? $periodFrom->subDays((int) $periodFrom->diffInDays($periodTo->startOfDay()) + 1) : null;
+        $changedOrders = \App\Models\Order::query()->where('status', '!=', 'cancelled')->whereHas('items', fn ($items) => $items->whereIn('seller_id', $sellerIds))
+            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))
+            ->when($priorFrom ?? $periodFrom, fn ($orders, $from) => $orders->where('created_at', '>=', $from))
+            ->when($periodTo, fn ($orders, $to) => $orders->where('created_at', '<=', $to))
+            ->with(['items', 'storeGroups.items', 'refundParcels'])->get();
+        foreach ($changedOrders as $order) {
+            $allocation = app(\App\Services\OrderSaleAllocationService::class)->allocate($order);
+            foreach ($order->items->whereIn('seller_id', $sellerIds) as $item) {
+                $delta = ($allocation['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
+                if ($periodFrom && $order->created_at->lt($periodFrom)) $priorDeltas[$item->seller_id] = ($priorDeltas[$item->seller_id] ?? 0) + $delta;
+                else {
+                    $currentDeltas[$item->seller_id] = ($currentDeltas[$item->seller_id] ?? 0) + $delta;
+                    $date = $order->created_at->format('Y-m-d');
+                    $dailyDeltas[$item->seller_id][$date] = ($dailyDeltas[$item->seller_id][$date] ?? 0) + $delta;
+                }
+            }
+        }
         foreach ($page->getCollection() as $seller) {
+            $seller->setAttribute('revenue', round((float) $seller->revenue + ($currentDeltas[$seller->id] ?? 0), 2));
+            $seller->setAttribute('units_sold', (int) ($seller->units_sold ?? 0));
             $seller->setAttribute('lifetime_units_sold', (int) ($seller->lifetime_units_sold ?? 0));
             $seller->setAttribute('positive_rating_percentage', $seller->review_count > 0 ? round($seller->positive_review_count / $seller->review_count * 100, 1) : null);
             $seller->setAttribute('chat_response_percentage', $seller->customer_chat_count > 0 ? round($seller->replied_chat_count / $seller->customer_chat_count * 100, 1) : null);
@@ -96,10 +120,10 @@ class SellerController extends Controller
                 ->selectRaw('order_items.seller_id, DATE(orders.created_at) AS day, SUM(order_items.line_subtotal) AS total')
                 ->groupBy('order_items.seller_id')->groupByRaw('DATE(orders.created_at)')->get()->groupBy('seller_id');
             foreach ($page->getCollection() as $seller) {
-                $previous = (float) ($prior[$seller->id] ?? 0);$current = (float) ($seller->revenue ?? 0);
+                $previous = (float) ($prior[$seller->id] ?? 0) + ($priorDeltas[$seller->id] ?? 0);$current = (float) ($seller->revenue ?? 0);
                 $seller->setAttribute('previous_revenue', $previous);
                 $seller->setAttribute('revenue_delta', $previous > 0 ? round(($current - $previous) / $previous * 100, 2) : null);
-                $trend = ($daily[$seller->id] ?? collect())->sortBy('day')->map(fn($row) => ['date' => $row->day, 'amount' => (float) $row->total])->values()->all();
+                $trend = ($daily[$seller->id] ?? collect())->sortBy('day')->map(fn($row) => ['date' => $row->day, 'amount' => round((float) $row->total + ($dailyDeltas[$seller->id][$row->day] ?? 0), 2)])->values()->all();
                 $seller->setAttribute('revenue_daily', $trend);
             }
         }

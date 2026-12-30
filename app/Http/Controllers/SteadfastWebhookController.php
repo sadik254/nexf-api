@@ -3,12 +3,14 @@ namespace App\Http\Controllers;
 
 use App\Models\CourierWebhookEvent;
 use App\Models\OrderItem;
+use App\Models\Order;
 use App\Models\OrderStoreGroup;
 use App\Models\Seller;
 use App\Services\InventoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 
 class SteadfastWebhookController extends Controller
 {
@@ -61,7 +63,7 @@ class SteadfastWebhookController extends Controller
             ->when($store, fn ($q) => $q->where('seller_id', $store->id)->where('ships_by', 'seller'), fn ($q) => $q->where('ships_by', 'nexf'))
             ->first();
         $items = $group
-            ? $group->items()->where('fulfillment_status', '!=', 'cancelled')->get()
+            ? $group->items()->get()
             // Parcels booked one line at a time before sub-orders (`…-ITEM-…` invoices) are found by line.
             : ($store ? collect() : OrderItem::query()
                 ->where(fn ($q) => $q->where('courier_consignment_id', (string) $payload['consignment_id'])->orWhere('courier_invoice', $payload['invoice']))
@@ -83,6 +85,63 @@ class SteadfastWebhookController extends Controller
         }
 
         $status = strtolower((string) ($payload['status'] ?? ''));
+        if ($group && $payload['notification_type'] === 'delivery_status') {
+            DB::transaction(function () use ($group, $status, $payload, $event) {
+                $event = CourierWebhookEvent::query()->lockForUpdate()->findOrFail($event->id);
+                if ($event->processed_at) return;
+                $order = Order::query()->lockForUpdate()->findOrFail($group->order_id);
+                $parcel = OrderStoreGroup::query()->lockForUpdate()->findOrFail($group->id);
+                $reportedAt = app(\App\Services\CourierDeliveryResultService::class)->reportedAt($payload['updated_at'] ?? null, $event->created_at);
+                if ($parcel->courier_event_at && $reportedAt->lt($parcel->courier_event_at)) {
+                    $event->update(['processing_error' => 'An older courier status was ignored.', 'processed_at' => now()]);
+                    return;
+                }
+                $lines = $parcel->items()->lockForUpdate()->get();
+                $previousCourierStatus = strtolower((string) $parcel->courier_status);
+                $parcel->update(['courier_status' => $payload['status'], 'courier_event_at' => $reportedAt]);
+                foreach ($lines as $line) {
+                    $line->update(['courier_status' => $payload['status'], 'courier_tracking_message' => $payload['tracking_message'] ?? $line->courier_tracking_message, 'courier_updated_at' => now()]);
+                }
+                // A later courier notification cannot override a human cancellation or a refunded order.
+                if (($order->refunded_at && $order->refundParcels()->where('store_group_id', $parcel->id)->exists()) || ($parcel->cancelled_by && $parcel->cancelled_by !== 'courier') || (! $parcel->cancelled_by && $order->status === 'cancelled' && $order->cancelled_by !== 'courier')) {
+                    $event->update(['processed_at' => now()]);
+                    return;
+                }
+                if (! in_array($status, ['partial_delivered', 'cancelled', 'delivered'], true)) {
+                    $event->update(['processed_at' => now()]);
+                    return;
+                }
+                if ($status === 'partial_delivered') {
+                    // Steadfast's cod_amount has been observed to differ from actual collection.
+                    // Keep an already entered manual result when this notification is repeated.
+                    if ($parcel->collected_amount === null || $previousCourierStatus === 'cancelled') {
+                        $zeroCod = $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0;
+                        $result = $zeroCod ? app(\App\Services\CourierDeliveryResultService::class)->classify('partial_delivered', (int) round((float) $parcel->prepaid_amount * 100), 0, (int) round((float) (\App\Models\ShippingMethod::query()->where('is_active', true)->max('charge') ?? 0) * 100)) : 'partial';
+                        $parcel->update(['delivery_result' => $result, 'delivery_result_at' => $reportedAt, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null, 'collected_amount' => $zeroCod ? 0 : null]);
+                        if ($result === 'not_received') {
+                            $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
+                            if (! $order->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->exists()) $order->update(['cancelled_by' => 'courier', 'cancelled_at' => $reportedAt]);
+                        } else {
+                            $parcel->items()->where(fn ($query) => $query->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->orWhere('courier_cancelled', true))->update(['fulfillment_status' => 'delivered', 'delivered_at' => now(), 'courier_cancelled' => false]);
+                            if ($order->cancelled_by === 'courier') $order->update(['cancelled_by' => null, 'cancelled_at' => null]);
+                        }
+                    }
+                } elseif ($status === 'cancelled') {
+                    $parcel->update(['delivery_result' => 'not_received', 'delivery_result_at' => $reportedAt, 'cancelled_at' => $reportedAt, 'cancelled_by' => 'courier', 'collected_amount' => $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0 ? 0 : ($parcel->delivery_result === 'not_received' ? $parcel->collected_amount : null)]);
+                    $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
+                    if (! $order->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->exists()) {
+                        $order->update(['cancelled_by' => 'courier', 'cancelled_at' => now()]);
+                    }
+                } else {
+                    $parcel->update(['delivery_result' => null, 'delivery_result_at' => null, 'collected_amount' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
+                    $parcel->items()->where(fn ($query) => $query->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->orWhere('courier_cancelled', true))->update(['fulfillment_status' => 'delivered', 'delivered_at' => now(), 'courier_cancelled' => false]);
+                    if ($order->cancelled_by === 'courier') $order->update(['cancelled_by' => null, 'cancelled_at' => null]);
+                }
+                app(OrderController::class)->refreshOrderStatus($order, ! $parcel->historical_delivery_result);
+                $event->update(['processed_at' => now()]);
+            }, 3);
+            return response()->json(['status' => 'success', 'message' => 'Webhook received successfully.']);
+        }
         $group?->update(['courier_status' => $payload['status'] ?? $group->courier_status]);
         foreach ($items as $line) {
             $line->update(['courier_status' => $payload['status'] ?? $line->courier_status, 'courier_tracking_message' => $payload['tracking_message'] ?? $line->courier_tracking_message, 'courier_updated_at' => now()]);

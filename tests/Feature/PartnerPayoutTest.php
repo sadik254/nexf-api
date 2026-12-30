@@ -16,6 +16,73 @@ class PartnerPayoutTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_unaffected_store_parcel_still_pays_its_own_coupon(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'coupon-parcel@example.test', 'store_name' => 'Store', 'store_slug' => 'coupon-parcel', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 10]);
+        $order = Order::create(['order_number' => 'COUPON-PARCEL', 'status' => 'delivered', 'subtotal' => 2000, 'total' => 1900, 'discount_total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'COUPON-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'delivered', 'subtotal' => 1000, 'shipping_charge' => 0, 'discount_share' => 100, 'seller_funded_discount' => 100, 'cod_amount' => 900, 'delivered_at' => now()]);
+        \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'COUPON-FAILED', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 1000, 'shipping_charge' => 0, 'delivery_result' => 'not_received']);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 1000, 'unit_buying_price' => 0, 'line_subtotal' => 1000, 'line_cost' => 0, 'line_profit' => 1000, 'commission_rate' => 10, 'fulfillment_status' => 'delivered', 'delivered_at' => now()]);
+        $rows = collect($this->withToken($seller->createToken('test', ['seller'])->plainTextToken)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(-100, $rows->sum('net'));
+    }
+
+    public function test_not_received_store_parcel_gets_only_prepaid_delivery_remaining_after_refund(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'kept-delivery@example.test', 'store_name' => 'Store', 'store_slug' => 'kept-delivery', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'KEPT-DELIVERY', 'status' => 'cancelled', 'subtotal' => 500, 'total' => 630, 'refunded_amount' => 370, 'refunded_at' => now(), 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'KEPT-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 130, 'prepaid_amount' => 500, 'cod_amount' => 130, 'delivery_result' => 'not_received', 'delivery_result_at' => now(), 'collected_amount' => null]);
+        $order->refundParcels()->create(['store_group_id' => $group->id, 'amount' => 370]);
+        $token = $seller->createToken('test', ['seller'])->plainTextToken;
+        $this->assertCount(0, $this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $group->update(['collected_amount' => 0]);
+        $rows = collect($this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(130, $rows->where('kind', 'delivery')->sum('net'));
+        $this->assertCount(0, $rows->where('kind', 'cod'));
+    }
+
+    public function test_historical_partial_keeps_only_existing_payout_rows_until_amount_is_entered(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'historic-payout@example.test', 'store_name' => 'Store', 'store_slug' => 'historic-payout', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 0]);
+        $order = Order::create(['order_number' => 'HIST-PAYOUT', 'status' => 'delivered', 'subtotal' => 300, 'total' => 300, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'HIST-PAYOUT-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'delivered', 'subtotal' => 300, 'shipping_charge' => 0, 'cod_amount' => 300, 'delivery_result' => 'partial', 'historical_delivery_result' => true, 'delivered_at' => now()]);
+        $items = collect([100, 200])->map(fn ($amount) => OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => $amount, 'unit_buying_price' => 0, 'line_subtotal' => $amount, 'line_cost' => 0, 'line_profit' => $amount, 'commission_rate' => 0, 'fulfillment_status' => 'delivered', 'delivered_at' => now()]));
+        $group->update(['historical_payout_snapshot' => ['items' => [$items[0]->id => now()->subDays(10)->toISOString()], 'parcel_delivered_at' => null]]);
+        $token = $seller->createToken('test', ['seller'])->plainTextToken;
+        $rows = collect($this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(100, $rows->where('kind', 'order')->sum('gross'));
+        $this->assertCount(0, $rows->where('kind', 'cod'));
+        $group->update(['collected_amount' => 150]);
+        $rows = collect($this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings'));
+        $this->assertEquals(150, $rows->where('kind', 'order')->sum('gross'));
+        $this->assertEquals(-150, $rows->where('kind', 'cod')->sum('net'));
+    }
+
+    public function test_partial_parcel_allocates_confirmed_value_to_seller_lines(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'partial-payout@example.test', 'store_name' => 'Partial Store', 'store_slug' => 'partial-payout', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 0]);
+        $order = Order::create(['order_number' => 'PARTIAL-PAYOUT', 'status' => 'delivered', 'subtotal' => 900, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka', 'refunded_amount' => 100]);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'PARTIAL-PAYOUT-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 900, 'shipping_charge' => 100, 'delivery_result' => 'partial']);
+        foreach ([300, 600] as $amount) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => $amount, 'unit_buying_price' => 0, 'line_subtotal' => $amount, 'line_cost' => 0, 'line_profit' => $amount, 'commission_rate' => 0, 'fulfillment_status' => 'delivered', 'delivered_at' => now()]);
+        $token = $seller->createToken('seller', ['seller'])->plainTextToken;
+        $unknown = $this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings');
+        $this->assertSame([], $unknown);
+        $group->update(['collected_amount' => 700]);
+        $earnings = $this->withToken($token)->getJson('/api/seller/payouts')->assertOk()->json('earnings');
+        $this->assertEquals(500, collect($earnings)->where('kind', 'order')->sum('gross'));
+    }
+
+    public function test_store_collected_previous_balance_is_not_a_store_sale(): void
+    {
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'debt-payout@example.test', 'store_name' => 'Debt Store', 'store_slug' => 'debt-payout', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 0]);
+        $order = Order::create(['order_number' => 'DEBT-PAYOUT', 'status' => 'delivered', 'subtotal' => 730, 'total' => 730, 'previous_balance' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'DEBT-PAYOUT-STORE', 'store_name' => 'Debt Store', 'ships_by' => 'seller', 'status' => 'delivered', 'subtotal' => 730, 'shipping_charge' => 0, 'previous_balance' => 100, 'delivery_result' => 'partial', 'collected_amount' => 830, 'delivered_at' => now()]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'seller_id' => $seller->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 730, 'unit_buying_price' => 0, 'line_subtotal' => 730, 'line_cost' => 0, 'line_profit' => 730, 'commission_rate' => 0, 'fulfillment_status' => 'delivered', 'delivered_at' => now()]);
+        $earnings = $this->withToken($seller->createToken('seller', ['seller'])->plainTextToken)->getJson('/api/seller/payouts')->assertOk()->json('earnings');
+        $this->assertEquals(730, collect($earnings)->where('kind', 'order')->sum('gross'));
+        $this->assertEquals(-830, collect($earnings)->where('kind', 'cod')->sum('net'));
+    }
+
     public function test_migration_snapshots_existing_pending_requests_and_marks_legacy_paid(): void
     {
         $migration = require database_path('migrations/2026_12_26_000001_add_payout_account_snapshots.php');
@@ -78,7 +145,7 @@ class PartnerPayoutTest extends TestCase
         ])->assertOk()->assertJsonPath('status', 'paid')->assertJsonPath('payee.store_name', 'Payout Store');
     }
 
-    public function test_only_balance_refunds_reduce_a_sellers_payout(): void
+    public function test_balance_and_new_manual_refunds_reduce_payout_but_legacy_manual_refunds_do_not(): void
     {
         $seller = Seller::create(['seller_name' => 'Refund Seller', 'email' => 'refund-payout@example.test', 'store_name' => 'Refund Store', 'store_slug' => 'refund-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123', 'commission_rate' => 10]);
         $customer = Customer::create(['name' => 'Buyer', 'email' => 'refund-buyer@example.test', 'password' => 'password123']);
@@ -94,5 +161,9 @@ class PartnerPayoutTest extends TestCase
         $this->assertNotNull($refund);
         $this->assertSame('REFUND-PAYOUT', $refund['order_number']);
         $this->assertFalse(collect($earnings)->contains('id', 'refund-' . ReturnRequest::where('reference', 'RET-ORIGINAL')->value('id')));
+        $manual = ReturnRequest::where('reference', 'RET-ORIGINAL')->firstOrFail();
+        $manual->update(['manual_refund_deductible' => true]);
+        $earnings = $this->withToken($seller->createToken('test2', ['seller:basic'])->plainTextToken)->getJson('/api/seller/payouts')->assertOk()->json('earnings');
+        $this->assertTrue(collect($earnings)->contains('id', 'refund-'.$manual->id));
     }
 }

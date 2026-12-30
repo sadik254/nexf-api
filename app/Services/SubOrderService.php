@@ -144,12 +144,19 @@ class SubOrderService
         $cancelled = fn (OrderStoreGroup $g) => $g->status === 'cancelled' || isset($credited[$g->id]);
         $prepaidShares = $this->place($prepaid, $groups->mapWithKeys(fn (OrderStoreGroup $g) => [$g->id => $cancelled($g) ? 0.0 : $totals[$g->id]])->all(), $nexfIds);
 
+        $debt = max(0, (float) ($order->previous_balance ?? 0));
+        $debtPaid = min($debt, max(0, (float) ($order->paid_amount ?? 0) + (float) ($order->wallet_amount ?? 0) - (float) $order->total));
+        $debtParcel = $groups->first(fn (OrderStoreGroup $g) => (float) $g->previous_balance > 0 && ($g->shipped_at !== null || $g->courier_consignment_id !== null))
+            ?? $groups->first(fn (OrderStoreGroup $g) => ! $cancelled($g) && $g->ships_by === 'nexf')
+            ?? $groups->first(fn (OrderStoreGroup $g) => ! $cancelled($g));
+
         foreach ($groups as $group) {
+            $parcelDebt = $debtParcel && $debtParcel->id === $group->id ? $debt : 0.0;
             if ($group->shipped_at === null && $group->courier_consignment_id === null && $cancelled($group)) {
-                $group->forceFill(['prepaid_amount' => 0, 'cod_amount' => 0]);
+                $group->forceFill(['prepaid_amount' => 0, 'cod_amount' => 0, 'previous_balance' => 0]);
             } elseif ($group->shipped_at === null && $group->courier_consignment_id === null) {
                 $share = round(min($totals[$group->id], $prepaidShares[$group->id] ?? 0), 2);
-                $group->forceFill(['prepaid_amount' => $share, 'cod_amount' => max(0, round($totals[$group->id] - $share, 2))]);
+                $group->forceFill(['prepaid_amount' => $share, 'previous_balance' => $parcelDebt, 'cod_amount' => max(0, round($totals[$group->id] - $share + $parcelDebt - ($parcelDebt > 0 ? $debtPaid : 0), 2))]);
             }
             $group->save();
         }

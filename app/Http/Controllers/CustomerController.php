@@ -38,6 +38,10 @@ class CustomerController extends Controller
         $search = trim((string) $request->query('search', ''));
 
         $customers = Customer::query()->whereNull('roster_archived_at')
+            ->select('customers.*')
+            ->selectSub(\App\Models\CustomerWalletTransaction::query()
+                ->whereColumn('customer_id', 'customers.id')
+                ->selectRaw("COALESCE(SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END), 0)"), 'wallet_net_balance')
             ->when($search !== '', fn ($query) => $query->where(fn ($match) => $match
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('email', 'like', "%{$search}%")
@@ -45,13 +49,25 @@ class CustomerController extends Controller
             ->with('defaultAddress:customer_id,line,area,district')
             ->withCount('orders')
             ->withCount(['orders as received_orders_count' => fn ($orders) => $orders->whereIn('status', ['delivered', 'completed'])])
-            ->withCount(['orders as failed_orders_count' => fn ($orders) => $orders->whereIn('status', ['cancelled', 'refused'])])
+            ->withCount(['orders as failed_orders_count' => fn ($orders) => $orders->where('status', 'cancelled')->whereHas('storeGroups', fn ($groups) => $groups->where('delivery_result', 'not_received'))])
             ->withCount(['orders as pending_orders_count' => fn ($orders) => $orders->whereNotIn('status', ['delivered', 'completed', 'cancelled', 'refused'])])
             ->withSum(['orders as total_spent' => fn ($orders) => $orders->where('status', '!=', 'cancelled')], 'total')
             ->latest()
             ->paginate($perPage);
 
-        $customers->getCollection()->each(fn (Customer $customer) => $this->appendDefaultAddress($customer));
+        $adjustments = [];
+        $changedOrders = \App\Models\Order::query()->whereIn('customer_id', $customers->getCollection()->modelKeys())->where('status', '!=', 'cancelled')
+            ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))->with(['storeGroups.items', 'refundParcels'])->get();
+        foreach ($changedOrders as $order) {
+            $value = app(\App\Services\OrderSaleAllocationService::class)->allocate($order)['total'] / 100;
+            $adjustments[$order->customer_id] = ($adjustments[$order->customer_id] ?? 0) + $value - (float) $order->total;
+        }
+        $customers->getCollection()->each(function (Customer $customer) use ($adjustments): void {
+            $this->appendDefaultAddress($customer);
+            $customer->setAttribute('total_spent', round((float) $customer->total_spent + ($adjustments[$customer->id] ?? 0), 2));
+            $customer->setAttribute('balance_owed', round(max(0, -(float) $customer->getAttribute('wallet_net_balance')), 2));
+            $customer->makeHidden('wallet_net_balance');
+        });
         return response()->json($customers);
     }
 
@@ -284,7 +300,7 @@ class CustomerController extends Controller
             $phone = $this->normalizedPhone($customer->phone);
             $claimed = $phone === null ? 0 : Order::query()
                 ->whereNull('customer_id')->where('is_guest', true)->where('shipping_phone', $phone)
-                ->update(['customer_id' => $customer->id, 'is_guest' => false]);
+                ->update(['customer_id' => $customer->id, 'is_guest' => false, 'claimed_at' => now()]);
             $code->forceFill(['used_at' => now(), 'customer_id' => $customer->id])->save();
             if ($pending) {
                 $name = $customer->name;

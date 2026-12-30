@@ -19,6 +19,45 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
+    private array $partialOrderCache = [];
+
+    /** @return \Illuminate\Support\Collection<int, array{order: Order, allocation: array}> */
+    private function partialOrders(CarbonImmutable $from, CarbonImmutable $to): \Illuminate\Support\Collection
+    {
+        $key = $from->utc()->toIso8601String().'|'.$to->utc()->toIso8601String();
+        if (! isset($this->partialOrderCache[$key])) {
+            $this->partialOrderCache[$key] = Order::query()->placedBetween($from->utc(), $to->utc())
+                ->where('status', '!=', 'cancelled')->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))
+                ->with(['items.product:id,category_id', 'storeGroups.items', 'refundParcels'])->get()->map(fn (Order $order) => [
+                    'order' => $order,
+                    'allocation' => app(\App\Services\OrderSaleAllocationService::class)->allocate($order),
+                ]);
+        }
+        return $this->partialOrderCache[$key];
+    }
+
+    private function saleDelta(array $entry, ?Seller $seller = null, bool $houseOnly = false): float
+    {
+        $order = $entry['order'];
+        $allocation = $entry['allocation'];
+        if ($seller && $order->isHeldFromSeller()) return 0.0;
+        if (! $seller && ! $houseOnly) {
+            return $allocation['total'] / 100 - (float) $order->total;
+        }
+        $items = $order->items->filter(fn ($item) => $houseOnly ? $item->seller_id === null : (int) $item->seller_id === (int) $seller->id);
+        return $items->sum(fn ($item) => ($allocation['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal);
+    }
+
+    private function profitDelta(array $entry, ?Seller $seller = null, bool $houseOnly = false): float
+    {
+        if ($seller && $entry['order']->isHeldFromSeller()) return 0.0;
+        return $entry['order']->items->filter(fn ($item) => $houseOnly ? $item->seller_id === null : (! $seller || (int) $item->seller_id === (int) $seller->id))
+            ->sum(function ($item) use ($entry): float {
+                $sale = ($entry['allocation']['items'][$item->id] ?? 0) / 100;
+                $cost = (float) $item->line_subtotal > 0 ? (float) $item->line_cost * $sale / (float) $item->line_subtotal : 0;
+                return $sale - $cost - (float) $item->line_profit;
+            });
+    }
     /** @var array<string, string> Bangladesh district name => division. */
     private const DISTRICT_DIVISIONS = [
         'bagerhat' => 'Khulna', 'bandarban' => 'Chattogram', 'barguna' => 'Barishal', 'barishal' => 'Barishal', 'barisal' => 'Barishal',
@@ -112,7 +151,7 @@ class DashboardController extends Controller
                 'customers' => $seller ? null : Customer::count(),
                 'customers_change' => $seller ? null : $this->change($newCustomers ?? 0, $previousNewCustomers ?? 0),
                 'new_customers' => $newCustomers,
-                'units_sold' => $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('quantity'),
+                'units_sold' => (int) $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('quantity'),
                 'average_rating' => $seller ? round((float) $reviewQuery->avg('rating'), 1) : null,
                 'review_count' => $seller ? $reviewQuery->count() : null,
             ],
@@ -139,12 +178,13 @@ class DashboardController extends Controller
         $items = fn (CarbonImmutable $start, CarbonImmutable $end) => OrderItem::query()
             ->whereNull('seller_id')
             ->whereHas('order', fn (Builder $order) => $order->placedBetween($start->utc(), $end->utc())->where('status', '!=', 'cancelled'));
-        $revenue = (float) $items($from, $to)->sum('line_subtotal');
-        $previousRevenue = (float) $items($previousFrom, $previousTo)->sum('line_subtotal');
+        $revenue = (float) $items($from, $to)->sum('line_subtotal') + $this->partialOrders($from, $to)->sum(fn ($entry) => $this->saleDelta($entry, null, true));
+        $previousRevenue = (float) $items($previousFrom, $previousTo)->sum('line_subtotal') + $this->partialOrders($previousFrom, $previousTo)->sum(fn ($entry) => $this->saleDelta($entry, null, true));
         $payload['stats']['revenue'] = round($revenue, 2);
         $payload['stats']['revenue_change'] = $this->change($revenue, $previousRevenue);
         $payload['stats']['units_sold'] = (int) $items($from, $to)->sum('quantity');
         $payload['sales_trend'] = $this->houseTrend($from->startOfMonth()->subMonths(7), $to);
+        $payload['metric_trends'] = $this->metricTrends(null, $from, $to, true);
         return $payload;
     }
 
@@ -155,6 +195,10 @@ class DashboardController extends Controller
             ->with('order:id,created_at,placed_at')->get();
         $daily = $items->groupBy(fn (OrderItem $item) => ($item->order->placed_at ?? $item->order->created_at)->copy()->timezone('Asia/Dhaka')->toDateString())
             ->map(fn ($rows) => round((float) $rows->sum('line_subtotal'), 2));
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            $date = ($entry['order']->placed_at ?? $entry['order']->created_at)->copy()->timezone('Asia/Dhaka')->toDateString();
+            $daily[$date] = ($daily[$date] ?? 0) + $this->saleDelta($entry, null, true);
+        }
         $span = $from->diffInDays($to);
         $monthly = $span > 62;
         $points = [];
@@ -178,8 +222,9 @@ class DashboardController extends Controller
 
     private function revenue(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): float
     {
-        if (!$seller) return (float) Order::placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('total');
-        return (float) OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->visibleToSeller()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('line_subtotal');
+        $baseline = ! $seller ? (float) Order::placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('total')
+            : (float) OrderItem::where('seller_id', $seller->id)->whereHas('order', fn (Builder $q) => $q->visibleToSeller()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('line_subtotal');
+        return $baseline + $this->partialOrders($from, $to)->sum(fn ($entry) => $this->saleDelta($entry, $seller));
     }
 
     private function change(float|int $current, float|int $previous): ?float
@@ -195,6 +240,10 @@ class DashboardController extends Controller
             : Order::placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->get(['created_at', 'placed_at', 'total']);
         $daily = $items->groupBy(fn ($row) => ($seller ? ($row->order->placed_at ?? $row->order->created_at) : ($row->placed_at ?? $row->created_at))->copy()->timezone('Asia/Dhaka')->toDateString())
             ->map(fn ($rows) => round((float) $rows->sum($seller ? 'line_subtotal' : 'total'), 2));
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            $date = ($entry['order']->placed_at ?? $entry['order']->created_at)->copy()->timezone('Asia/Dhaka')->toDateString();
+            $daily[$date] = ($daily[$date] ?? 0) + $this->saleDelta($entry, $seller);
+        }
         $span = $from->diffInDays($to);
         $step = $span > 62 ? 'month' : 'day';
         $points = [];
@@ -212,13 +261,13 @@ class DashboardController extends Controller
         return $points;
     }
 
-    private function metricTrends(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
+    private function metricTrends(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
     {
         $monthly = $from->diffInDays($to) > 62;
         $bucket = fn ($date) => CarbonImmutable::parse($date)->timezone('Asia/Dhaka')->format($monthly ? 'Y-m' : 'Y-m-d');
-        $orders = $this->orders($seller)->placedBetween($from->utc(), $to->utc())
+        $orders = $this->orders($seller)->when($houseOnly, fn ($query) => $query->whereHas('items', fn ($items) => $items->whereNull('seller_id')))->placedBetween($from->utc(), $to->utc())
             ->get(['id', 'created_at', 'placed_at', 'total', 'status']);
-        $items = $this->items($seller)->whereHas('order', fn (Builder $q) => $q
+        $items = $this->items($seller)->when($houseOnly, fn ($query) => $query->whereNull('order_items.seller_id'))->whereHas('order', fn (Builder $q) => $q
             ->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->with('order:id,created_at,placed_at')->get(['id', 'order_id', 'quantity', 'line_subtotal', 'line_profit']);
         $customerRows = $seller
@@ -228,6 +277,7 @@ class DashboardController extends Controller
 
         $orderBuckets = $orders->groupBy(fn ($order) => $bucket($order->placed_at ?? $order->created_at));
         $itemBuckets = $items->groupBy(fn ($item) => $bucket($item->order->placed_at ?? $item->order->created_at));
+        $adjustmentBuckets = $this->partialOrders($from, $to)->groupBy(fn ($entry) => $bucket($entry['order']->placed_at ?? $entry['order']->created_at));
         $customerBuckets = $customerRows->groupBy(fn ($row) => $bucket($row->created_at));
         $result = ['sales' => [], 'profit' => [], 'orders' => [], 'units' => [], 'average' => [], 'customers' => []];
         for ($cursor = $from; $cursor <= $to; $cursor = $monthly ? $cursor->addMonth()->startOfMonth() : $cursor->addDay()) {
@@ -235,11 +285,13 @@ class DashboardController extends Controller
             $label = $monthly ? $cursor->format('M Y') : ($from->diffInDays($to) <= 14 ? $cursor->format('M j') : $cursor->format('M j'));
             $periodOrders = $orderBuckets->get($key, collect());
             $periodItems = $itemBuckets->get($key, collect());
+            $adjustments = $adjustmentBuckets->get($key, collect());
             $count = $periodOrders->count();
-            $sales = $seller ? (float) $periodItems->sum('line_subtotal') : (float) $periodOrders->where('status', '!=', 'cancelled')->sum('total');
+            $sales = ($seller || $houseOnly) ? (float) $periodItems->sum('line_subtotal') : (float) $periodOrders->where('status', '!=', 'cancelled')->sum('total');
+            $sales += $adjustments->sum(fn ($entry) => $this->saleDelta($entry, $seller, $houseOnly));
             $values = [
                 'sales' => round($sales, 2),
-                'profit' => round((float) $periodItems->sum('line_profit'), 2),
+                'profit' => round((float) $periodItems->sum('line_profit') + $adjustments->sum(fn ($entry) => $this->profitDelta($entry, $seller, $houseOnly)), 2),
                 'orders' => $count,
                 'units' => (int) $periodItems->sum('quantity'),
                 'average' => $count ? round($sales / $count, 2) : 0,
@@ -261,13 +313,29 @@ class DashboardController extends Controller
 
     private function topProducts(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+        $rows = $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->leftJoin('products', 'products.id', '=', 'order_items.product_id')
             ->selectRaw('order_items.product_id, order_items.product_name, COALESCE(products.slug, order_items.product_slug) as product_slug, order_items.product_thumbnail, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
             ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_slug', 'products.slug', 'order_items.product_thumbnail')->orderByDesc('units_sold')->limit(5)->get()->map(fn ($row) => [
                 'product_id' => $row->product_id, 'name' => $row->product_name, 'slug' => $row->product_slug,
                 'thumbnail' => $row->product_thumbnail, 'units_sold' => (int) $row->units_sold, 'revenue' => (float) $row->revenue,
             ])->all();
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            if ($seller && $entry['order']->isHeldFromSeller()) continue;
+            foreach ($entry['order']->items as $item) {
+                if ($seller && (int) $item->seller_id !== (int) $seller->id) continue;
+                foreach ($rows as &$row) {
+                    if (($row['product_id'] === null && $item->product_id === null || $row['product_id'] !== null && $item->product_id !== null && (int) $row['product_id'] === (int) $item->product_id) && $row['name'] === $item->product_name && $row['thumbnail'] === $item->product_thumbnail) {
+                        $row['revenue'] += ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
+                        break;
+                    }
+                }
+                unset($row);
+            }
+        }
+        foreach ($rows as &$row) $row['revenue'] = round($row['revenue'], 2);
+        unset($row);
+        return $rows;
     }
 
     private function topSellers(CarbonImmutable $from, CarbonImmutable $to): array
@@ -276,8 +344,8 @@ class DashboardController extends Controller
         $total = (float) (clone $items)->sum('line_subtotal');
         $house = Store::primary();
 
-        return $items
-            ->selectRaw('seller_id, sum(quantity) as units_sold, sum(line_subtotal) as revenue')->groupBy('seller_id')->orderByDesc('revenue')->limit(5)->with('seller:id,store_name,store_slug,store_logo')->get()->map(fn ($row) => [
+        $rows = $items
+            ->selectRaw('seller_id, sum(quantity) as units_sold, sum(line_subtotal) as revenue')->groupBy('seller_id')->orderByDesc('revenue')->with('seller:id,store_name,store_slug,store_logo')->get()->map(fn ($row) => [
                 'seller_id' => $row->seller_id, 'name' => $row->seller_id === null ? ($house?->name ?? config('app.name')) : $row->seller?->store_name,
                 'slug' => $row->seller_id === null ? 'admin' : $row->seller?->store_slug,
                 'logo' => $row->seller_id === null ? $house?->logo : $row->seller?->store_logo,
@@ -285,6 +353,18 @@ class DashboardController extends Controller
                 'product_count' => $row->seller_id === null ? Product::whereNull('seller_id')->count() : Product::where('seller_id', $row->seller_id)->count(),
                 'share' => $total ? round(((float) $row->revenue / $total) * 100, 1) : 0,
             ])->all();
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            foreach ($entry['order']->items as $item) {
+                $delta = ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
+                $total += $delta;
+                foreach ($rows as &$row) if (($row['seller_id'] === null && $item->seller_id === null) || ($row['seller_id'] !== null && $item->seller_id !== null && (int) $row['seller_id'] === (int) $item->seller_id)) { $row['revenue'] += $delta; break; }
+                unset($row);
+            }
+        }
+        foreach ($rows as &$row) { $row['revenue'] = round($row['revenue'], 2); $row['share'] = $total > 0 ? round($row['revenue'] / $total * 100, 1) : 0; }
+        unset($row);
+        usort($rows, fn ($a, $b) => $b['revenue'] <=> $a['revenue']);
+        return array_slice($rows, 0, 5);
     }
 
     private function salesBreakdown(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
@@ -323,6 +403,28 @@ class DashboardController extends Controller
                 ? (float) OrderStoreGroup::query()->where('ships_by', 'nexf')->where('status', '!=', 'cancelled')
                     ->whereHas('order', fn (Builder $order) => $order->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('shipping_charge')
                 : (float) Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('shipping_charge'));
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            $order = $entry['order'];
+            if ($seller && $order->isHeldFromSeller()) continue;
+            // Affected parcel item amounts are net of their allocated discounts.
+            if (! $seller && ! $houseOnly) {
+                $gross += $order->items->sum(fn ($item) => ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal);
+            } else {
+                $gross += $this->saleDelta($entry, $seller, $houseOnly);
+            }
+            $profit += $this->profitDelta($entry, $seller, $houseOnly);
+            if ($seller) {
+                $discounts -= $order->storeGroups->filter(fn ($group) => (int) $group->seller_id === (int) $seller->id && ($group->delivery_result !== null || $group->status === 'cancelled'))->sum(fn ($group) => max(0, (float) $group->seller_funded_discount - (float) $group->manual_discount));
+            } else {
+                $discounts -= $order->storeGroups->filter(fn ($group) => $group->delivery_result !== null || $group->status === 'cancelled')->sum('discount_share');
+            }
+            $groups = $order->storeGroups->filter(fn ($group) => $seller
+                ? (int) $group->seller_id === (int) $seller->id && $group->status !== 'cancelled'
+                : (! $houseOnly || ($group->ships_by === 'nexf' && $group->status !== 'cancelled')));
+            $adjustedShipping = $groups->sum(fn ($group) => ($entry['allocation']['shipping'][$group->id] ?? 0) / 100);
+            $originalShipping = ! $seller && ! $houseOnly ? (float) $order->shipping_charge : (float) $groups->sum('shipping_charge');
+            $shipping += $adjustedShipping - $originalShipping;
+        }
         $netSales = $gross - $discounts - $returnTotal;
 
         return ['gross_sales' => round($gross, 2), 'discounts' => round($discounts, 2), 'returns' => round($returnTotal, 2), 'net_sales' => round($netSales, 2), 'shipping' => round($shipping, 2), 'total_sales' => round($netSales + $shipping, 2), 'profit' => round($profit - $returnedProfit, 2)];
@@ -330,12 +432,27 @@ class DashboardController extends Controller
 
     private function topCategories(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+        $rows = $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->join('products', 'products.id', '=', 'order_items.product_id')
             ->join('product_categories', 'product_categories.id', '=', 'products.category_id')
             ->selectRaw('product_categories.id, product_categories.name, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
-            ->groupBy('product_categories.id', 'product_categories.name')->orderByDesc('revenue')->limit(6)->get()
+            ->groupBy('product_categories.id', 'product_categories.name')->orderByDesc('revenue')->get()
             ->map(fn ($row) => ['category_id' => $row->id, 'name' => $row->name, 'units_sold' => (int) $row->units_sold, 'revenue' => (float) $row->revenue])->all();
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            if ($seller && $entry['order']->isHeldFromSeller()) continue;
+            foreach ($entry['order']->items as $item) {
+                if (($seller && (int) $item->seller_id !== (int) $seller->id) || ! $item->product?->category_id) continue;
+                foreach ($rows as &$row) if ((int) $row['category_id'] === (int) $item->product->category_id) {
+                    $row['revenue'] += ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
+                    break;
+                }
+                unset($row);
+            }
+        }
+        foreach ($rows as &$row) $row['revenue'] = round($row['revenue'], 2);
+        unset($row);
+        usort($rows, fn ($a, $b) => $b['revenue'] <=> $a['revenue']);
+        return array_slice($rows, 0, 6);
     }
 
     /** Sales geography comes from the delivery district, never visitor IP location. */
@@ -375,6 +492,18 @@ class DashboardController extends Controller
             'revenue' => round((float) $rows->sum('revenue'), 2),
         ])->sortByDesc('revenue')->values();
 
+        $districts = $districts->keyBy('district');
+        foreach ($this->partialOrders($from, $to) as $entry) {
+            $district = strtolower(trim((string) $entry['order']->shipping_district));
+            $district = $aliases[$district] ?? $district;
+            $name = isset(self::DISTRICT_DIVISIONS[$district]) ? ucwords($district) : 'Other';
+            if (! $districts->has($name)) continue;
+            $row = $districts->get($name);
+            $row['revenue'] = round($row['revenue'] + $this->saleDelta($entry, $seller, $houseOnly), 2);
+            $districts->put($name, $row);
+        }
+        $districts = $districts->sortByDesc('revenue')->values();
+
         $divisions = $districts->groupBy('division')->map(fn ($rows, string $division) => [
             'division' => $division,
             'orders' => (int) $rows->sum('orders'),
@@ -386,9 +515,14 @@ class DashboardController extends Controller
 
     private function recentOrders(?Seller $seller): array
     {
-        return $this->orders($seller)->with(['items' => fn ($q) => $seller ? $q->where('seller_id', $seller->id) : $q, 'customer:id,name'])
+        return $this->orders($seller)->with(['items' => fn ($q) => $seller ? $q->where('seller_id', $seller->id) : $q, 'customer:id,name', 'storeGroups.items', 'refundParcels'])
             ->latest()->limit(5)->get()->map(function (Order $order) use ($seller) {
                 $amount = $seller ? $order->items->sum(fn ($item) => (float) $item->line_subtotal) : (float) $order->total;
+                if ($order->storeGroups->contains(fn ($group) => $group->delivery_result !== null)) {
+                    $allocation = app(\App\Services\OrderSaleAllocationService::class)->allocate($order);
+                    $amount = $seller ? $order->items->sum(fn ($item) => ($allocation['items'][$item->id] ?? 0) / 100)
+                        : $allocation['total'] / 100;
+                }
                 $item = $order->items->first();
                 return ['id' => $order->id, 'order_number' => $order->order_number, 'status' => $order->status, 'customer_name' => $order->customer?->name ?? $order->shipping_name, 'amount' => round($amount, 2), 'created_at' => $order->created_at, 'thumbnail' => $item?->product_image_variants['thumbnail']['thumb'] ?? $item?->product_thumbnail];
             })->all();

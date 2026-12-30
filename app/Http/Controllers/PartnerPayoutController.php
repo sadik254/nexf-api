@@ -190,19 +190,55 @@ class PartnerPayoutController extends Controller
                     'available_on' => $availableOn->toIso8601String(), 'settled' => $availableOn->lte(now()), 'amount' => $net, 'state' => $availableOn->lte(now()) ? 'settled' : 'settling'];
             };
             // Sales: each delivered line, less NEXF's commission, held for the return window.
-            $rows = OrderItem::query()->with('order:id,order_number')->where('seller_id', $owner->id)->where('fulfillment_status', 'delivered')->whereNotNull('delivered_at')->get()
-                ->map(fn (OrderItem $item) => $row('item-' . $item->id, 'order', $item->order?->order_number, $item->delivered_at, (float) $item->line_subtotal, (float) $item->line_subtotal * $rate($item->commission_rate), true, $item->order?->order_number));
+            $delivered = OrderItem::query()->with('order:id,order_number')->where('seller_id', $owner->id)->where('fulfillment_status', 'delivered')->whereNotNull('delivered_at')->get();
+            $changedOrders = \App\Models\Order::query()->whereIn('id', $delivered->pluck('order_id')->unique())
+                ->whereHas('storeGroups', fn ($groups) => $groups->whereNotNull('delivery_result'))
+                ->with(['storeGroups.items', 'refundParcels'])->get()->keyBy('id');
+            $allocations = $changedOrders->map(fn ($order) => app(\App\Services\OrderSaleAllocationService::class)->allocate($order));
+            $historicPending = $changedOrders->flatMap(fn ($order) => $order->storeGroups->filter(fn ($group) => $group->historical_delivery_result && $group->delivery_result === 'partial' && $group->collected_amount === null))->keyBy('id');
+            $rows = $delivered->map(function (OrderItem $item) use ($row, $rate, $allocations, $historicPending) {
+                if ($historic = $historicPending->get($item->store_group_id)) {
+                    $originalDate = data_get($historic->historical_payout_snapshot, 'items.'.$item->id);
+                    return $originalDate ? $row('item-' . $item->id, 'order', $item->order?->order_number, Carbon::parse($originalDate), (float) $item->line_subtotal, (float) $item->line_subtotal * $rate($item->commission_rate), true, $item->order?->order_number) : null;
+                }
+                $allocation = $allocations->get($item->order_id);
+                if ($allocation && in_array((int) $item->store_group_id, $allocation['pending_groups'], true)) return null;
+                $amount = $allocation ? ($allocation['items'][$item->id] ?? 0) / 100 : (float) $item->line_subtotal;
+                return $row('item-' . $item->id, 'order', $item->order?->order_number, $item->delivered_at, $amount, $amount * $rate($item->commission_rate), true, $item->order?->order_number);
+            })->filter()->values();
             // Parcels the store shipped itself: it keeps the delivery charge, pays its own coupons,
             // and already holds the COD its courier collected - that is settled at once.
             $parcels = OrderStoreGroup::query()->with('order:id,order_number')->where('seller_id', $owner->id)->where('ships_by', 'seller')->whereNotNull('delivered_at')->whereNotIn('status', ['return_pending', 'returned', 'cancelled'])->get();
             foreach ($parcels as $group) {
+                $allocation = $allocations->get($group->order_id);
+                if ($historic = $historicPending->get($group->id)) {
+                    $originalDate = data_get($historic->historical_payout_snapshot, 'parcel_delivered_at');
+                    if (! $originalDate) continue;
+                    $group->delivered_at = Carbon::parse($originalDate);
+                    $allocation = null;
+                }
+                if ($allocation && in_array((int) $group->id, $allocation['pending_groups'], true)) continue;
+                if ($allocation && $group->delivery_result !== null) {
+                    $shipping = ($allocation['shipping'][$group->id] ?? 0) / 100;
+                    if ($shipping > 0) $rows->push($row('delivery-' . $group->id, 'delivery', $group->number, $group->delivered_at, $shipping, 0, true, $group->order?->order_number));
+                    $collected = $group->delivery_result === 'partial' ? (float) $group->collected_amount : (float) $group->cod_amount;
+                    if ($collected > 0) $rows->push($row('cod-' . $group->id, 'cod', $group->number, $group->delivered_at, 0, $collected, false, $group->order?->order_number));
+                    continue;
+                }
                 if ((float) $group->shipping_charge > 0 || (float) $group->seller_funded_discount > 0) {
                     $rows->push($row('delivery-' . $group->id, 'delivery', $group->number, $group->delivered_at, (float) $group->shipping_charge, (float) $group->seller_funded_discount, true, $group->order?->order_number));
                 }
                 if ((float) $group->cod_amount > 0) $rows->push($row('cod-' . $group->id, 'cod', $group->number, $group->delivered_at, 0, (float) $group->cod_amount, false, $group->order?->order_number));
             }
+            $notReceived = OrderStoreGroup::query()->with(['order:id,order_number', 'order.refundParcels'])->where('seller_id', $owner->id)->where('ships_by', 'seller')->where('delivery_result', 'not_received')->whereNotNull('delivery_result_at')->get();
+            foreach ($notReceived as $group) {
+                if ((float) $group->cod_amount > 0 && $group->collected_amount === null) continue;
+                $refunded = (float) ($group->order?->refundParcels?->firstWhere('store_group_id', $group->id)?->amount ?? 0);
+                $shipping = min(max(0, (float) $group->shipping_charge - (float) $group->collected_amount), max(0, (float) $group->prepaid_amount - $refunded));
+                if ($shipping > 0) $rows->push($row('delivery-'.$group->id, 'delivery', $group->number, $group->delivery_result_at, $shipping, 0, true, $group->order?->order_number));
+            }
             // Refunds NEXF paid out on the store's returns come back off its earnings.
-            $refunds = ReturnRequest::query()->with(['item:id,commission_rate', 'order:id,order_number'])->where('seller_id', $owner->id)->where('status', 'refunded')->where('refund_to', 'balance')->whereNotNull('completed_at')->get();
+            $refunds = ReturnRequest::query()->with(['item:id,commission_rate', 'order:id,order_number'])->where('seller_id', $owner->id)->where('status', 'refunded')->where(fn ($query) => $query->where('refund_to', 'balance')->orWhere(fn ($manual) => $manual->where('refund_to', 'original')->where('manual_refund_deductible', true)))->whereNotNull('completed_at')->get();
             foreach ($refunds as $return) {
                 $refund = (float) $return->refund_amount;
                 $rows->push($row('refund-' . $return->id, 'refund', $return->reference, $return->completed_at, -$refund, -$refund * $rate($return->item?->commission_rate), false, $return->order?->order_number));
@@ -213,7 +249,8 @@ class PartnerPayoutController extends Controller
         for ($month = now()->copy()->startOfMonth()->subMonths(11); $month->lte(now()->copy()->startOfMonth()); $month->addMonth()) {
             $from = $month->copy()->startOfMonth(); $to = $month->copy()->endOfMonth();
             $totals = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')->where('orders.reseller_id', $owner->id)->whereBetween('orders.created_at', [$from, $to])->whereIn('orders.status', ['delivered', 'completed'])->selectRaw('COALESCE(SUM(order_items.quantity), 0) units, COALESCE(SUM(order_items.line_subtotal), 0) sales, COALESCE(SUM(order_items.line_subtotal * COALESCE(orders.reseller_commission_rate, ?)/100), 0) commission, COALESCE(MAX(orders.reseller_monthly_target), ?) target', [$owner->commission_rate, $owner->monthly_target])->first();
-            $amount = (int) $totals->units >= (int) $totals->target ? round((float) $totals->commission, 2) : 0;
+            $adjustment = app(\App\Services\ResellerSaleAdjustmentService::class)->forPeriod($owner, $from, $to);
+            $amount = max(0, (int) $totals->units + $adjustment['units']) >= (int) $totals->target ? round((float) $totals->commission + $adjustment['commission'], 2) : 0;
             if ($amount > 0) $months[] = ['id' => 'month-' . $from->format('Y-m'), 'month' => $from->format('Y-m'), 'amount' => $amount, 'state' => $from->lt(now()->startOfMonth()) ? 'settled' : 'settling'];
         }
         return array_reverse($months);

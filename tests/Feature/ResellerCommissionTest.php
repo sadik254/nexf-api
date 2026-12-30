@@ -14,6 +14,31 @@ class ResellerCommissionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_cancelled_parcel_does_not_count_toward_reseller_target_without_courier_result(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'cancelled-units-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $reseller = Reseller::create(['name' => 'Partner', 'email' => 'cancelled-units@example.test', 'password' => 'password123', 'is_active' => true, 'commission_rate' => 10, 'monthly_target' => 3]);
+        $order = Order::create(['order_number' => 'CANCELLED-UNITS', 'reseller_id' => $reseller->id, 'status' => 'delivered', 'subtotal' => 500, 'total' => 500, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $delivered = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CANCELLED-UNITS-1', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 200, 'shipping_charge' => 0]);
+        $cancelled = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'CANCELLED-UNITS-2', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 300, 'shipping_charge' => 0]);
+        foreach ([[$delivered, 2, 'delivered'], [$cancelled, 3, 'cancelled']] as [$group, $quantity, $status]) OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => $quantity, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100 * $quantity, 'line_cost' => 0, 'line_profit' => 100 * $quantity, 'fulfillment_status' => $status]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->getJson('/api/admin/commissions')->assertOk()->assertJsonPath('resellers.0.units_this_month', 2)->assertJsonPath('resellers.0.sales_this_month', 200)->assertJsonPath('resellers.0.commission_earned', 0);
+    }
+
+    public function test_partial_delivery_commission_uses_confirmed_item_value(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'partial-reseller-admin@example.test', 'password' => 'password123', 'role' => 'super_admin']);
+        $reseller = Reseller::create(['name' => 'Partner', 'email' => 'partial-reseller@example.test', 'password' => 'password123', 'is_active' => true, 'commission_rate' => 10, 'monthly_target' => 1]);
+        $order = Order::create(['order_number' => 'RES-PARTIAL', 'reseller_id' => $reseller->id, 'status' => 'delivered', 'subtotal' => 900, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'RES-PARTIAL-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 900, 'shipping_charge' => 100, 'delivery_result' => 'partial', 'collected_amount' => 600]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 900, 'unit_buying_price' => 100, 'line_subtotal' => 900, 'line_cost' => 100, 'line_profit' => 800, 'fulfillment_status' => 'delivered']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $this->withToken($token)->getJson('/api/admin/commissions')->assertOk()->assertJsonPath('resellers.0.units_this_month', 0)->assertJsonPath('resellers.0.potential_commission', 50)->assertJsonPath('resellers.0.commission_earned', 0);
+        $full = Order::create(['order_number' => 'RES-FULL', 'reseller_id' => $reseller->id, 'status' => 'delivered', 'subtotal' => 100, 'total' => 100, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        OrderItem::create(['order_id' => $full->id, 'product_name' => 'Full item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        $this->withToken($token)->getJson('/api/admin/commissions')->assertOk()->assertJsonPath('resellers.0.units_this_month', 1)->assertJsonPath('resellers.0.commission_earned', 60);
+    }
+
     public function test_suspended_resellers_with_orders_in_the_report_month_are_included(): void
     {
         $admin = Admin::create(['name' => 'Super', 'email' => 'commission-owner@example.test', 'password' => 'password123', 'role' => 'super_admin']);

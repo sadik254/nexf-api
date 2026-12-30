@@ -46,6 +46,30 @@ class GuestOrderAccountLinkTest extends TestCase
             ->assertCreated()->assertJsonPath('order.customer_id', $customer->id)->assertJsonPath('order.is_guest', false);
     }
 
+    public function test_guest_checkout_cannot_spend_a_matching_customers_wallet(): void
+    {
+        config(['services.turnstile.secret_key' => 'test-secret']);
+        Http::fake(['challenges.cloudflare.com/*' => Http::response(['success' => true])]);
+        [$product, $payment, $shipping] = $this->checkoutFixtures();
+        $customer = $this->verifiedCustomer();
+        \App\Models\CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'credit', 'kind' => 'refund', 'bucket' => 'withdrawable', 'amount' => 500, 'description' => 'Balance']);
+        $this->postJson('/api/guest/orders', $this->payload($product, $payment, $shipping, ['shipping_email' => 'buyer@example.test', 'use_wallet' => true]))
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_method_id');
+        $this->assertEquals(500, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_guest_checkout_does_not_collect_a_matching_customers_previous_balance(): void
+    {
+        config(['services.turnstile.secret_key' => 'test-secret']);
+        Http::fake(['challenges.cloudflare.com/*' => Http::response(['success' => true])]);
+        [$product, $payment, $shipping] = $this->checkoutFixtures();
+        $customer = $this->verifiedCustomer();
+        \App\Models\CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'refund_correction', 'bucket' => 'reward', 'amount' => 100, 'description' => 'Correction']);
+        $this->postJson('/api/guest/orders', $this->payload($product, $payment, $shipping, ['shipping_email' => 'buyer@example.test']))
+            ->assertCreated()->assertJsonPath('order.customer_id', $customer->id)->assertJsonPath('order.previous_balance', '0.00')->assertJsonPath('order.payable', 160);
+        $this->assertEquals(-100, app(\App\Services\WalletBalanceService::class)->balance($customer->id));
+    }
+
     public function test_console_line_replacement_links_an_order_that_remains_guest(): void
     {
         [$product, $payment, $shipping] = $this->checkoutFixtures();

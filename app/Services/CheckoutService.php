@@ -93,6 +93,8 @@ class CheckoutService
         $walletAmount = 0.0;
         $walletRewardAmount = 0.0;
         $walletWithdrawableAmount = 0.0;
+        $previousBalance = $customer && ! empty($data['collect_previous_balance'])
+            ? app(PreviousBalanceService::class)->availableToCollect($customer->id) : 0.0;
         if ($paymentMethod->code === 'wallet') {
             if (!$customer) throw ValidationException::withMessages(['payment_method_id' => ['NEXF Balance is available only to signed-in customers.']]);
             $buckets = app(WalletBalanceService::class)->buckets($customer->id);
@@ -105,7 +107,7 @@ class CheckoutService
         } elseif (!empty($data['use_wallet'])) {
             if (!$customer) throw ValidationException::withMessages(['use_wallet' => ['NEXF Balance is available only to signed-in customers.']]);
             $buckets = app(WalletBalanceService::class)->buckets($customer->id);
-            $walletAmount = min($buckets['total'], $total);
+            $walletAmount = min(max(0, $buckets['total']), $total);
             $walletRewardAmount = min($buckets['reward'], $walletAmount);
             $walletWithdrawableAmount = $walletAmount - $walletRewardAmount;
         }
@@ -131,7 +133,8 @@ class CheckoutService
             'wallet_amount' => round($walletAmount, 2),
             'wallet_reward_amount' => round($walletRewardAmount, 2),
             'wallet_withdrawable_amount' => round($walletWithdrawableAmount, 2),
-            'payable' => round(max(0, $total - $walletAmount), 2),
+            'previous_balance' => $previousBalance,
+            'payable' => round(max(0, $total - $walletAmount) + $previousBalance, 2),
         ];
     }
 

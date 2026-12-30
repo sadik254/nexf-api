@@ -24,6 +24,8 @@ class ActivityLogCoverageTest extends TestCase
         'api/seller/products/{product}/variations/{variation}/consume' => 'variation',
         'api/admin/orders/{order}/items/{item}/fulfillment' => 'item',
         'api/admin/orders/{order}/groups/{group}/fulfillment' => 'group',
+        'api/admin/orders/{order}/groups/{group}/delivery-result' => 'group',
+        'api/seller/orders/{order}/groups/{group}/delivery-result' => 'group',
         'api/admin/orders/{order}/items/{item}/reconcile-return' => 'item',
         'api/admin/sellers/{seller}/orders/{order}/cancel' => 'order',
         'api/admin/sellers/{seller}/orders/{order}/items/{item}/fulfillment' => 'item',

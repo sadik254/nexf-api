@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class OrderStoreGroup extends Model
 {
+    protected $hidden = ['courier_event_at', 'historical_delivery_result', 'historical_payout_snapshot'];
     protected $fillable = [
         'order_id',
         'number',
@@ -34,6 +35,15 @@ class OrderStoreGroup extends Model
         'manual_discount',
         'prepaid_amount',
         'cod_amount',
+        'delivery_result',
+        'delivery_result_at',
+        'courier_event_at',
+        'cancelled_at',
+        'cancelled_by',
+        'collected_amount',
+        'historical_delivery_result',
+        'historical_payout_snapshot',
+        'previous_balance',
         'courier_provider',
         'tracking_number',
         'courier_tracking_url',
@@ -57,6 +67,13 @@ class OrderStoreGroup extends Model
             'manual_discount' => 'decimal:2',
             'prepaid_amount' => 'decimal:2',
             'cod_amount' => 'decimal:2',
+            'collected_amount' => 'decimal:2',
+            'historical_delivery_result' => 'boolean',
+            'historical_payout_snapshot' => 'array',
+            'previous_balance' => 'decimal:2',
+            'delivery_result_at' => 'datetime',
+            'courier_event_at' => 'datetime',
+            'cancelled_at' => 'datetime',
             'packed_at' => 'datetime',
             'shipped_at' => 'datetime',
             'delivered_at' => 'datetime',
