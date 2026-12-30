@@ -20,6 +20,42 @@ class WalletBucketTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_overpayment_on_another_parcel_can_be_reversed_and_credited_again(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'r23-cycle@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'R23-CYCLE', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R23-CYCLE-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R23-CYCLE-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received']);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->parcelCancellationCredit($order, $store);
+        $ledger->parcelExcessCancellationCredit($order, $store);
+        $ledger->reverseCancellationCredit($order, [$house->id]);
+        $this->assertEquals(500, app(WalletBalanceService::class)->balance($customer->id));
+        $ledger->parcelExcessCancellationCredit($order, $store);
+        $ledger->parcelExcessCancellationCredit($order, $store);
+        $this->assertEquals(600, app(WalletBalanceService::class)->balance($customer->id));
+    }
+
+    public function test_reopening_refuses_when_overpayment_credit_has_already_been_spent(): void
+    {
+        $customer = Customer::create(['name' => 'Buyer', 'email' => 'r23-spent@example.test', 'password' => 'password123']);
+        $order = Order::create(['order_number' => 'R23-SPENT', 'customer_id' => $customer->id, 'refund_ownership_verified' => true, 'status' => 'cancelled', 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'shipping_name' => 'Buyer', 'shipping_phone' => '01700000000', 'shipping_address' => 'Dhaka']);
+        $store = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R23-SPENT-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500]);
+        $house = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R23-SPENT-HOUSE', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'cancelled', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500, 'delivery_result' => 'not_received']);
+        $ledger = app(WalletLedgerService::class);
+        $ledger->parcelCancellationCredit($order, $store);
+        $ledger->parcelExcessCancellationCredit($order, $store);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'spend', 'bucket' => 'withdrawable', 'amount' => 550, 'description' => 'Spent']);
+        try {
+            $ledger->reverseCancellationCredit($order, [$house->id]);
+            $this->fail('Reopening must refuse to take back spent funds.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+        $this->assertEquals(50, app(WalletBalanceService::class)->balance($customer->id));
+        $this->assertDatabaseMissing('customer_wallet_transactions', ['order_id' => $order->id, 'kind' => 'cancellation_reversal']);
+    }
+
     public function test_reopening_keeps_whole_order_credit_for_a_store_parcel_awaiting_return(): void
     {
         $customer = Customer::create(['name' => 'Buyer', 'email' => 'pending-return-credit@example.test', 'password' => 'password123']);

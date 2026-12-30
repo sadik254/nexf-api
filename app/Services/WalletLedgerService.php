@@ -53,6 +53,7 @@ class WalletLedgerService
                 ->where('kind', 'cancellation_credit')
                 ->where(function ($query) use ($order, $reopenedGroupIds) {
                     $query->where('source_key', 'like', "order:{$order->id}:cancellation:%");
+                    $query->orWhere('source_key', 'like', "order:{$order->id}:parcel:%:cancellation:extra:%");
                     foreach ($reopenedGroupIds as $id) $query->orWhere('source_key', 'like', "order:{$order->id}:parcel:{$id}:%");
                 })
                 ->lockForUpdate()

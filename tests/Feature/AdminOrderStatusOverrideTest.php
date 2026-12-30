@@ -21,6 +21,28 @@ class AdminOrderStatusOverrideTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_reopening_reverses_overpayment_on_another_parcel_before_previous_balance_is_settled(): void
+    {
+        [$admin, $order, $house, $item, , $customer] = $this->order('cancelled', [], true);
+        $order->update(['refund_ownership_verified' => true, 'is_guest' => false, 'payment_method_code' => 'bkash', 'paid_amount' => 1100, 'payment_received_at' => now(), 'subtotal' => 1000, 'total' => 1000, 'previous_balance' => 100]);
+        $order->forceFill(['cashback_policy' => ['enabled' => false, 'percent' => 0, 'min' => 0, 'max' => 0]])->save();
+        $house->update(['prepaid_amount' => 500, 'previous_balance' => 100, 'delivery_result' => 'not_received', 'cancelled_by' => 'courier']);
+        $item->update(['courier_cancelled' => true]);
+        $store = OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'R23-STORE', 'ships_by' => 'seller', 'status' => 'cancelled', 'store_name' => 'Store', 'subtotal' => 500, 'shipping_charge' => 0, 'discount_share' => 0, 'prepaid_amount' => 500]);
+        OrderItem::create(['order_id' => $order->id, 'store_group_id' => $store->id, 'product_name' => 'Store item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'cancelled']);
+        CustomerWalletTransaction::create(['customer_id' => $customer->id, 'type' => 'debit', 'kind' => 'previous_balance_reversal', 'bucket' => 'withdrawable', 'amount' => 100, 'description' => 'Existing debt']);
+        $ledger = app(\App\Services\WalletLedgerService::class);
+        $ledger->parcelCancellationCredit($order->fresh(), $store);
+        $ledger->parcelExcessCancellationCredit($order->fresh(), $store);
+        $balance = fn () => app(\App\Services\WalletBalanceService::class)->balance($customer->id);
+        $this->assertEquals(500, $balance());
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'confirmed'])->assertOk();
+        $this->assertEquals(400, $balance());
+        $this->assertSame('cancelled', $store->fresh()->status);
+        $this->as($admin)->postJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivered'])->assertOk();
+        $this->assertEquals(500, $balance());
+    }
+
     public function test_courier_cancelled_only_parcel_can_be_reopened(): void
     {
         [$admin, $order, $group, $item] = $this->order('cancelled', [], true);
