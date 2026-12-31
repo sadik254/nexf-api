@@ -69,7 +69,7 @@ class BackfillCourierResults extends Command
                 ] : null;
                 $parcel->update(['courier_status' => $status, 'delivery_result' => $result, 'delivery_result_at' => $result === null ? null : $reportedAt, 'courier_event_at' => $reportedAt, 'historical_delivery_result' => true,
                     'historical_payout_snapshot' => $payoutSnapshot,
-                    'collected_amount' => $result !== null && $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0 ? 0 : null, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null,
+                    'collected_amount' => $result !== null && $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0 ? 0 : null, 'kept_items' => null, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null,
                     'cancelled_by' => $result === 'not_received' ? 'courier' : null]);
                 $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update($result === 'not_received'
                     ? ['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]

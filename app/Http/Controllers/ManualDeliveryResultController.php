@@ -29,11 +29,12 @@ class ManualDeliveryResultController extends Controller
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
             $parcel = OrderStoreGroup::query()->where('order_id', $lockedOrder->id)->lockForUpdate()->findOrFail($group->id);
             $previousAmount = $parcel->collected_amount;
+            $previousKept = $parcel->kept_items;
+            $courierStatus = strtolower((string) $parcel->courier_status);
             if ($isSeller) {
                 abort_unless($parcel->ships_by === 'seller' && (int) $parcel->seller_id === (int) $actor->id, 404);
-                if ($previousAmount !== null) throw ValidationException::withMessages(['collected_amount' => ['The collected amount has already been saved. Contact NEXF to correct it.']]);
+                if ($previousAmount !== null && ($courierStatus !== 'partial_delivered' || $previousKept !== null)) throw ValidationException::withMessages(['collected_amount' => ['The collected amount has already been saved. Contact NEXF to correct it.']]);
             }
-            $courierStatus = strtolower((string) $parcel->courier_status);
             if (! in_array($courierStatus, ['partial_delivered', 'cancelled'], true) || ! in_array($parcel->delivery_result, ['partial', 'not_received'], true)) {
                 throw ValidationException::withMessages(['collected_amount' => ['This parcel has not been reported as partially delivered or cancelled by the courier.']]);
             }
@@ -45,11 +46,16 @@ class ManualDeliveryResultController extends Controller
             if ($amount > (float) $parcel->cod_amount) {
                 throw ValidationException::withMessages(['collected_amount' => ['The collected amount cannot exceed the parcel’s cash on delivery amount.']]);
             }
-            $result = app(CourierDeliveryResultService::class)->classify($courierStatus, (int) round((float) $parcel->prepaid_amount * 100), (int) round($amount * 100), (int) round($highestCharge * 100));
+            $kept = $previousKept;
+            if ($courierStatus === 'partial_delivered') {
+                $answer = validator($request->all(), ['kept_items' => ['required', 'boolean']], ['kept_items.required' => 'Pick Yes or No.', 'kept_items.boolean' => 'Pick Yes or No.'])->validate();
+                $kept = filter_var($answer['kept_items'], FILTER_VALIDATE_BOOLEAN);
+            }
+            $result = $courierStatus === 'partial_delivered' ? ($kept ? 'partial' : 'not_received') : app(CourierDeliveryResultService::class)->classify($courierStatus, (int) round((float) $parcel->prepaid_amount * 100), (int) round($amount * 100), (int) round($highestCharge * 100));
             if ($lockedOrder->refunded_at && $lockedOrder->refundParcels()->where('store_group_id', $parcel->id)->exists() && $parcel->delivery_result !== $result) {
                 throw ValidationException::withMessages(['status' => ['Clear the refund before changing the order status.']]);
             }
-            $parcel->update(['collected_amount' => $amount, 'delivery_result' => $result, 'delivery_result_at' => $parcel->delivery_result_at ?? now(), 'cancelled_at' => $result === 'not_received' ? ($parcel->cancelled_at ?? $parcel->delivery_result_at ?? now()) : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null]);
+            $parcel->update(['collected_amount' => $amount, 'kept_items' => $kept, 'delivery_result' => $result, 'delivery_result_at' => $parcel->delivery_result_at ?? now(), 'cancelled_at' => $result === 'not_received' ? ($parcel->cancelled_at ?? $parcel->delivery_result_at ?? now()) : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null]);
             if ($result === 'not_received') {
                 $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
             } else {
@@ -61,7 +67,9 @@ class ManualDeliveryResultController extends Controller
             app(OrderController::class)->refreshOrderStatus($lockedOrder, ! $parcel->historical_delivery_result);
             $updated = $lockedOrder->fresh()->load(['items', 'storeGroups']);
             app(\App\Services\OrderSalePresentationService::class)->attach(collect([$updated]));
-            app(AuditLogService::class)->record($request, 'orders.manage', 'order.delivery_result_updated', $updated, [['label' => 'Collected amount', 'from' => $previousAmount === null ? null : '৳'.number_format((float) $previousAmount, 2), 'to' => '৳'.number_format((float) $data['collected_amount'], 2)]]);
+            $changes = [['label' => 'Collected amount', 'from' => $previousAmount === null ? null : '৳'.number_format((float) $previousAmount, 2), 'to' => '৳'.number_format((float) $data['collected_amount'], 2)]];
+            if ($courierStatus === 'partial_delivered' && $kept !== $previousKept) $changes[] = ['label' => 'Customer kept a product', 'from' => $previousKept === null ? null : ($previousKept ? 'Yes' : 'No'), 'to' => $kept ? 'Yes' : 'No'];
+            app(AuditLogService::class)->record($request, 'orders.manage', 'order.delivery_result_updated', $updated, $changes);
             return $isSeller ? app(OrderController::class)->showSeller($request, $updated)->getData(true) : $updated;
         }, 3);
         return response()->json(['order' => $updated]);

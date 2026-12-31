@@ -12,6 +12,23 @@ class SteadfastDeliveryResultTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_partial_answer_survives_repeat_webhook_and_clears_when_amount_resets(): void
+    {
+        [$order, $group] = $this->parcel('KEPT-REPEAT');
+        $common = ['notification_type' => 'delivery_status', 'invoice' => $group->courier_invoice, 'consignment_id' => $group->courier_consignment_id];
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered', 'updated_at' => '2026-12-19 12:00:00'])->assertOk();
+        $this->assertNull($group->fresh()->kept_items);
+        $admin = \App\Models\Admin::create(['name' => 'Admin', 'email' => 'kept-repeat@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result", ['collected_amount' => 150, 'kept_items' => false])->assertOk();
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'partial_delivered', 'updated_at' => '2026-12-20 12:00:00'])->assertOk();
+        $this->assertFalse($group->fresh()->kept_items);
+        $this->assertEquals(150, $group->fresh()->collected_amount);
+        $this->assertSame('not_received', $group->fresh()->delivery_result);
+        $this->withHeader('Authorization', 'Bearer test-token')->postJson('/api/webhooks/steadfast', $common + ['status' => 'delivered', 'updated_at' => '2026-12-21 12:00:00'])->assertOk();
+        $this->assertNull($group->fresh()->kept_items);
+        $this->assertNull($group->fresh()->collected_amount);
+    }
+
     public function test_historical_courier_result_can_precede_admin_stock_return(): void
     {
         [$order, $group, $item] = $this->parcel('LATER-ADMIN-CANCEL');
@@ -165,7 +182,7 @@ class SteadfastDeliveryResultTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingOutgoing();
         \Illuminate\Support\Facades\Queue::assertNothingPushed();
         $admin = \App\Models\Admin::create(['name' => 'Admin', 'email' => 'historical-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
-        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result", ['collected_amount' => 300])->assertOk();
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result", ['collected_amount' => 300, 'kept_items' => true])->assertOk();
         $this->assertDatabaseCount('customer_wallet_transactions', 1);
         $this->assertDatabaseCount('customer_in_site_notifications', 0);
         $this->assertDatabaseCount('console_notifications', 0);

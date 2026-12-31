@@ -117,7 +117,7 @@ class SteadfastWebhookController extends Controller
                     if ($parcel->collected_amount === null || $previousCourierStatus === 'cancelled') {
                         $zeroCod = $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0;
                         $result = $zeroCod ? app(\App\Services\CourierDeliveryResultService::class)->classify('partial_delivered', (int) round((float) $parcel->prepaid_amount * 100), 0, (int) round((float) (\App\Models\ShippingMethod::query()->where('is_active', true)->max('charge') ?? 0) * 100)) : 'partial';
-                        $parcel->update(['delivery_result' => $result, 'delivery_result_at' => $reportedAt, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null, 'collected_amount' => $zeroCod ? 0 : null]);
+                        $parcel->update(['delivery_result' => $result, 'delivery_result_at' => $reportedAt, 'cancelled_at' => $result === 'not_received' ? $reportedAt : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null, 'collected_amount' => $zeroCod ? 0 : null, 'kept_items' => null]);
                         if ($result === 'not_received') {
                             $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
                             if (! $order->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->exists()) $order->update(['cancelled_by' => 'courier', 'cancelled_at' => $reportedAt]);
@@ -127,13 +127,15 @@ class SteadfastWebhookController extends Controller
                         }
                     }
                 } elseif ($status === 'cancelled') {
-                    $parcel->update(['delivery_result' => 'not_received', 'delivery_result_at' => $reportedAt, 'cancelled_at' => $reportedAt, 'cancelled_by' => 'courier', 'collected_amount' => $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0 ? 0 : ($parcel->delivery_result === 'not_received' ? $parcel->collected_amount : null)]);
+                    $collected = $parcel->cod_amount !== null && (float) $parcel->cod_amount === 0.0 ? 0 : ($parcel->delivery_result === 'not_received' ? $parcel->collected_amount : null);
+                    $amountReset = $collected === null || $parcel->collected_amount === null || (float) $collected !== (float) $parcel->collected_amount;
+                    $parcel->update(['delivery_result' => 'not_received', 'delivery_result_at' => $reportedAt, 'cancelled_at' => $reportedAt, 'cancelled_by' => 'courier', 'collected_amount' => $collected, 'kept_items' => $amountReset ? null : $parcel->kept_items]);
                     $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
                     if (! $order->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->exists()) {
                         $order->update(['cancelled_by' => 'courier', 'cancelled_at' => now()]);
                     }
                 } else {
-                    $parcel->update(['delivery_result' => null, 'delivery_result_at' => null, 'collected_amount' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
+                    $parcel->update(['delivery_result' => null, 'delivery_result_at' => null, 'collected_amount' => null, 'kept_items' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
                     $parcel->items()->where(fn ($query) => $query->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->orWhere('courier_cancelled', true))->update(['fulfillment_status' => 'delivered', 'delivered_at' => now(), 'courier_cancelled' => false]);
                     if ($order->cancelled_by === 'courier') $order->update(['cancelled_by' => null, 'cancelled_at' => null]);
                 }

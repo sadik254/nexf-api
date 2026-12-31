@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class OrderStoreGroup extends Model
 {
-    protected $hidden = ['courier_event_at', 'historical_delivery_result', 'historical_payout_snapshot'];
+    protected $hidden = ['courier_event_at', 'historical_delivery_result', 'historical_payout_snapshot', 'kept_items'];
     protected $fillable = [
         'order_id',
         'number',
@@ -41,6 +41,7 @@ class OrderStoreGroup extends Model
         'cancelled_at',
         'cancelled_by',
         'collected_amount',
+        'kept_items',
         'historical_delivery_result',
         'historical_payout_snapshot',
         'previous_balance',
@@ -68,6 +69,7 @@ class OrderStoreGroup extends Model
             'prepaid_amount' => 'decimal:2',
             'cod_amount' => 'decimal:2',
             'collected_amount' => 'decimal:2',
+            'kept_items' => 'boolean',
             'historical_delivery_result' => 'boolean',
             'historical_payout_snapshot' => 'array',
             'previous_balance' => 'decimal:2',
@@ -78,6 +80,17 @@ class OrderStoreGroup extends Model
             'shipped_at' => 'datetime',
             'delivered_at' => 'datetime',
         ];
+    }
+
+    public function toArray(): array
+    {
+        $result = parent::toArray();
+        $request = request();
+        $actor = $request->attributes->get('order_actor') ?? $request->attributes->get('seller_staff') ?? $request->user();
+        if ($request->is('api/admin/*', 'api/seller/*') && ($actor instanceof Admin || $actor instanceof Seller || $actor instanceof SellerStaff)) {
+            $result['kept_items'] = $this->kept_items;
+        }
+        return $result;
     }
 
     public function order(): BelongsTo

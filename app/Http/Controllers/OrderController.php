@@ -674,7 +674,7 @@ class OrderController extends Controller
                     if ($item->courier_cancelled) $item->update(['courier_cancelled' => false]);
                 }
 
-                $group->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
+                $group->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null, 'kept_items' => null, 'cancelled_at' => null, 'cancelled_by' => null]);
                 $this->clearOverrideCourierData($group, $items, $target);
                 $this->subOrders->refreshStatus($group->fresh());
             }
@@ -1514,7 +1514,7 @@ class OrderController extends Controller
             }
             $lockedGroup = OrderStoreGroup::query()->lockForUpdate()->findOrFail($group->id);
             if ($lockedGroup->delivery_result !== null) {
-                $lockedGroup->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null]);
+                $lockedGroup->update(['delivery_result' => null, 'delivery_result_at' => null, 'courier_event_at' => now(), 'collected_amount' => null, 'kept_items' => null]);
             }
             $items = $lockedGroup->items()->where('fulfillment_status', '!=', 'cancelled')->lockForUpdate()->get();
             // A step back (packed → confirmed, or back to pending) while nothing is booked or shipped.
