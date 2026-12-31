@@ -19,6 +19,33 @@ class AnalyticsReportingTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_funnel_counts_checkout_sessions_as_added_to_cart_within_each_scope_and_period(): void
+    {
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'funnel-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'funnel-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'funnel-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $other = Seller::create(['seller_name' => 'Other', 'email' => 'funnel-other@example.test', 'store_name' => 'Other', 'store_slug' => 'funnel-other', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        foreach ([
+            ['house-both', 'add_to_cart', null, 'house'], ['house-both', 'checkout_started', null, 'house'],
+            ['house-checkout', 'checkout_started', null, 'house'], ['house-cart', 'add_to_cart', null, null],
+            ['seller-both', 'add_to_cart', $seller->id, null], ['seller-both', 'checkout_started', $seller->id, null],
+            ['seller-checkout', 'checkout_started', $seller->id, null], ['other-checkout', 'checkout_started', $other->id, null],
+        ] as [$session, $event, $sellerId, $storeType]) {
+            AnalyticsEvent::create(['session_id' => $session, 'event' => $event, 'seller_id' => $sellerId, 'store_type' => $storeType, 'created_at' => '2026-12-28 06:00:00']);
+        }
+        AnalyticsEvent::create(['session_id' => 'out-of-range', 'event' => 'checkout_started', 'seller_id' => $seller->id, 'created_at' => '2026-12-27 06:00:00']);
+        $adminToken = $admin->createToken('test', ['admin'])->plainTextToken;
+        $period = 'from=2026-12-28&to=2026-12-28';
+        foreach ([['', 6, 5], ['&store=house', 3, 2], ['&seller_id='.$seller->id, 2, 2]] as [$scope, $added, $checkout]) {
+            $response = $this->withToken($adminToken)->getJson('/api/admin/analytics?'.$period.$scope)->assertOk();
+            $response->assertJsonPath('funnel.2.label', 'Added to cart')->assertJsonPath('funnel.2.value', $added)
+                ->assertJsonPath('funnel.3.label', 'Checkout')->assertJsonPath('funnel.3.value', $checkout)
+                ->assertJsonPath('funnel.4.value', 0)->assertJsonPath('orders', 0)->assertJsonPath('conversion', 0)
+                ->assertJsonPath('sessions', $added)->assertJsonPath('trends.sessions.0.value', $added);
+        }
+        $this->withToken($seller->createToken('test', ['seller'])->plainTextToken)->getJson('/api/seller/analytics?'.$period)
+            ->assertOk()->assertJsonPath('funnel.2.value', 2)->assertJsonPath('funnel.3.value', 2);
+    }
+
     public function test_seller_sales_breakdown_includes_its_discount_delivery_and_completed_refund(): void
     {
         $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'reporting-seller@example.test', 'store_name' => 'Seller Store', 'store_slug' => 'reporting-seller', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);

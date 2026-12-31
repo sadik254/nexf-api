@@ -48,7 +48,10 @@ class AnalyticsController extends Controller
         $rows = $this->scopedEvents($sellerId, $house)->whereBetween('created_at', [$from->utc(), $to->utc()])->get();
         $sessions = $rows->pluck('session_id')->unique()->count();
         $orders = $rows->where('event', 'order_completed')->pluck('session_id')->unique()->count();
-        $funnel = collect(['page_view' => 'Sessions', 'product_view' => 'Product views', 'add_to_cart' => 'Added to cart', 'checkout_started' => 'Checkout', 'order_completed' => 'Orders'])->map(fn ($label, $event) => ['label' => $label, 'value' => $event === 'page_view' ? $sessions : $rows->where('event', $event)->pluck('session_id')->unique()->count()])->values();
+        $funnel = collect(['page_view' => 'Sessions', 'product_view' => 'Product views', 'add_to_cart' => 'Added to cart', 'checkout_started' => 'Checkout', 'order_completed' => 'Orders'])->map(fn ($label, $event) => [
+            'label' => $label,
+            'value' => $event === 'page_view' ? $sessions : $rows->whereIn('event', $event === 'add_to_cart' ? ['add_to_cart', 'checkout_started'] : [$event])->pluck('session_id')->unique()->count(),
+        ])->values();
         $breakdown = fn (string $field) => $rows->filter(fn ($row) => filled($row->{$field}))->groupBy($field)->map(fn ($group, $name) => ['name' => $name, 'value' => $group->pluck('session_id')->unique()->count()])->sortByDesc('value')->values();
         $returning = $rows->filter(fn ($row) => $row->visitor_id)->groupBy('visitor_id')->filter(fn ($group) => $group->pluck('session_id')->unique()->count() > 1)->count();
         $visitors = $rows->filter(fn ($row) => filled($row->visitor_id))->pluck('visitor_id')->unique()->count();
