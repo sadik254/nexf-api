@@ -227,7 +227,7 @@ class OrderController extends Controller
         }
 
         $query = Order::query()
-            ->with(['customer', 'items', 'storeGroups', 'refundParcels', 'createdBy:id,name,role'])
+            ->with(['customer', 'items', 'storeGroups', 'refundParcels', 'createdBy:id,name,role', 'cancelledByAdmin:id,name,role'])
             ->latest();
         if ($request->user()->isHouseStaff()) {
             $query->whereHas('storeGroups', fn ($groups) => $groups->where('ships_by', 'nexf'));
@@ -246,7 +246,7 @@ class OrderController extends Controller
         }
         $this->authorizeHouseStaffOrder($request->user(), $order);
 
-        $order = $this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'refundParcels', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role']))), $request);
+        $order = $this->redactOrderCosts($this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items', 'storeGroups', 'refundParcels', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role', 'cancelledByAdmin:id,name,role']))), $request);
         $order->setAttribute('refund_parcels', $order->refundParcels->map(fn ($part) => ['group_id' => $part->store_group_id, 'amount' => (float) $part->amount])->all());
         app(\App\Services\OrderSalePresentationService::class)->attach(collect([$order]));
         return response()->json($order);
@@ -272,7 +272,7 @@ class OrderController extends Controller
             return response()->json(['message' => 'Order does not contain items from this seller.'], 404);
         }
 
-        $order = $this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id), 'paymentMethod', 'shippingMethod', 'coupon'])));
+        $order = $this->withLineStores($this->withCustomerHistory($order->load(['customer', 'items' => fn ($q) => $q->where('seller_id', $seller->id), 'storeGroups' => $this->sellerGroups($seller->id), 'paymentMethod', 'shippingMethod', 'coupon', 'cancelledByAdmin:id,name,role'])));
         app(\App\Services\OrderSalePresentationService::class)->attach(collect([$order]));
         return response()->json($order);
     }
@@ -289,7 +289,7 @@ class OrderController extends Controller
         $order = $this->cancelOrder($order, $request->user(), 'admin');
         if ($order->status === 'cancelled') $this->notifications->cancelled($order);
 
-        return response()->json(['message' => $order->status === 'cancelled' ? 'Seller order cancelled and inventory restored successfully.' : 'Remaining items cancelled.', 'order' => $order]);
+        return response()->json(['message' => $order->status === 'cancelled' ? 'Seller order cancelled and inventory restored successfully.' : 'Remaining items cancelled.', 'order' => $order->load('cancelledByAdmin:id,name,role')]);
     }
 
     public function indexSeller(Request $request): JsonResponse
@@ -404,6 +404,7 @@ class OrderController extends Controller
      */
     private function sellerView(array $order, int $sellerId): array
     {
+        if (! request()->user() instanceof Admin) unset($order['cancelled_by_admin'], $order['cancelled_by_admin_id']);
         foreach (['refunded_at', 'refunded_amount', 'refunded_to', 'refunded_method', 'refunded_number', 'refunded_reference', 'refund_ownership_verified', 'refund_requires_manual'] as $field) unset($order[$field]);
         $items = collect($order['items'] ?? []);
         $sellerSubtotal = round($items->sum(fn (array $item) => (float) $item['line_subtotal']), 2);
@@ -612,7 +613,7 @@ class OrderController extends Controller
 
         return response()->json([
             'message' => 'Order details updated successfully. Fulfilment status is derived from item fulfilment.',
-            'order' => $freshOrder->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role']),
+            'order' => $freshOrder->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon', 'createdBy:id,name,role', 'cancelledByAdmin:id,name,role']),
         ]);
     }
 
@@ -689,7 +690,7 @@ class OrderController extends Controller
 
             $this->refreshOrderStatus($lockedOrder);
 
-            return $lockedOrder->fresh()->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
+            return $lockedOrder->fresh()->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon', 'cancelledByAdmin:id,name,role']);
         }, 3);
 
         $this->notifications->statusChanged($updated);
@@ -973,7 +974,7 @@ class OrderController extends Controller
             $request->attributes->set('rbac_audited', true);
         }
 
-        return response()->json(['message' => 'Order updated successfully.', 'order' => $updated]);
+        return response()->json(['message' => 'Order updated successfully.', 'order' => $updated->load('cancelledByAdmin:id,name,role')]);
     }
 
     public function destroyAdmin(Request $request, Order $order): JsonResponse
@@ -1085,13 +1086,13 @@ class OrderController extends Controller
                 $this->subOrders->refreshStatus($lockedItem->storeGroup);
             }
             if (! $lockedOrder->items()->whereNotIn('fulfillment_status', ['returned', 'cancelled'])->exists()) {
-                $lockedOrder->update(['status' => 'cancelled', 'cancelled_at' => $lockedOrder->cancelled_at ?? now(), 'cancelled_by' => $lockedOrder->cancelled_by ?? 'admin']);
+                $lockedOrder->update(['status' => 'cancelled', 'cancelled_at' => $lockedOrder->cancelled_at ?? now(), 'cancelled_by_admin_id' => $lockedOrder->cancelled_by === null ? $request->user()->id : $lockedOrder->cancelled_by_admin_id, 'cancelled_by' => $lockedOrder->cancelled_by ?? 'admin']);
             }
 
             return $lockedOrder->load(['customer', 'items', 'storeGroups', 'paymentMethod', 'shippingMethod', 'coupon']);
         });
 
-        return response()->json(['message' => 'Returned item reconciled and inventory restored.', 'order' => $result]);
+        return response()->json(['message' => 'Returned item reconciled and inventory restored.', 'order' => $result->load('cancelledByAdmin:id,name,role')]);
     }
 
     /**
@@ -1218,7 +1219,7 @@ class OrderController extends Controller
 
         return response()->json([
             'message' => $order->status === 'cancelled' ? 'Order cancelled and inventory restored successfully.' : 'Remaining items cancelled.',
-            'order' => $order,
+            'order' => $order->load('cancelledByAdmin:id,name,role'),
         ]);
     }
 
@@ -1251,6 +1252,7 @@ class OrderController extends Controller
                 'status' => 'cancelled',
                 'cancelled_at' => now(),
                 'cancelled_by' => $cancelledBy,
+                'cancelled_by_admin_id' => $cancelledBy === 'admin' && $actor instanceof Admin ? $actor->id : null,
             ], $extra));
             app(\App\Services\PreviousBalanceService::class)->creditWhenCollected($lockedOrder);
             if (! $useParcelCredits) app(WalletLedgerService::class)->cancellationCredit($lockedOrder);
@@ -1258,7 +1260,7 @@ class OrderController extends Controller
                 app(WalletLedgerService::class)->parcelExcessCancellationCredit($lockedOrder, $cancelGroups->first());
             }
             if ($hasCourierResult && $lockedOrder->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned', 'return_pending'])->exists()) {
-                $lockedOrder->update(['cancelled_by' => null, 'cancelled_at' => null]);
+                $lockedOrder->update(['cancelled_by' => null, 'cancelled_at' => null, 'cancelled_by_admin_id' => null]);
                 $this->refreshOrderStatus($lockedOrder);
             }
             app(WalletRewardService::class)->reconcileCashback($lockedOrder);
@@ -2178,6 +2180,7 @@ class OrderController extends Controller
             $payload['order']['is_guest'] = (bool) $created->is_guest;
             $payload['order']['customer_id'] = $created->customer_id;
             $payload['order']['created_by'] = $created->fresh(['createdBy:id,name,role'])->createdBy?->only(['id', 'name', 'role']);
+            $payload['order']['cancelled_by_admin'] = null;
             $response->setData($payload);
             $order = Order::find($payload['order']['id']);
             if ($order && $adminActor->isModerator() && $request->hasAny(['manual_discount_kind', 'manual_discount_value', 'discount_kind', 'discount_value'])) {
@@ -2577,6 +2580,7 @@ class OrderController extends Controller
             $query->where('status', $filters['status']);
         }
         $page = $query->paginate($filters['per_page'] ?? 25);
+        if ($request->user() instanceof Admin) $page->getCollection()->loadMissing('cancelledByAdmin:id,name,role');
         $page->getCollection()->loadMissing('items.seller:id,store_name,store_slug');
         app(\App\Services\OrderSalePresentationService::class)->attach($page->getCollection());
         $credited = \App\Models\CustomerWalletTransaction::query()->whereIn('order_id', $page->getCollection()->modelKeys())

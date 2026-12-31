@@ -18,7 +18,7 @@ class Order extends Model
     public const MANUAL_PAYMENT_CODES = ['bangla_qr', 'bkash', 'nagad', 'rocket', 'upay', 'bank'];
     protected $with = ['couponRedemptions.coupon'];
     protected $appends = ['applied_discounts', 'payable', 'credited_amount', 'refund_requires_manual'];
-    protected $hidden = ['couponRedemptions', 'refund_ownership_verified', 'cashback_policy', 'refundParcels'];
+    protected $hidden = ['couponRedemptions', 'refund_ownership_verified', 'cashback_policy', 'refundParcels', 'cancelled_by_admin_id'];
 
     public function getCreditedAmountAttribute($value): float
     {
@@ -102,6 +102,7 @@ class Order extends Model
         'payment_paid_at',
         'cancelled_at',
         'cancelled_by',
+        'cancelled_by_admin_id',
         'reseller_commission_rate',
         'reseller_monthly_target',
     ];
@@ -143,6 +144,9 @@ class Order extends Model
     protected static function booted(): void
     {
         static::saving(function (Order $order): void {
+            if (($order->isDirty('cancelled_by') && $order->cancelled_by !== 'admin') || ($order->isDirty('cancelled_at') && $order->cancelled_at === null)) {
+                $order->cancelled_by_admin_id = null;
+            }
             if ($order->isDirty('payment_status') && $order->payment_status === 'paid' && !$order->payment_paid_at) {
                 $order->payment_paid_at = now();
             }
@@ -161,6 +165,7 @@ class Order extends Model
         return $this->belongsTo(Customer::class);
     }
     public function createdBy(): BelongsTo { return $this->belongsTo(Admin::class, 'created_by_admin_id'); }
+    public function cancelledByAdmin(): BelongsTo { return $this->belongsTo(Admin::class, 'cancelled_by_admin_id')->withTrashed(); }
     /** Website orders have no console actor; legacy console orders keep the creator fallback. */
     protected function placedIn(): \Illuminate\Database\Eloquent\Casts\Attribute
     {

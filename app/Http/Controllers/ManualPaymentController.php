@@ -194,7 +194,7 @@ class ManualPaymentController extends Controller
             })
             : app(OrderController::class)->cancelOrder($order, $admin, 'admin', ['payment_rejected_at' => now()]);
         app(\App\Services\OrderNotificationService::class)->paymentRejected($cancelled);
-        return response()->json(['message' => 'Payment rejected and order cancelled.', 'order' => $cancelled]);
+        return response()->json(['message' => 'Payment rejected and order cancelled.', 'order' => $cancelled->load('cancelledByAdmin:id,name,role')]);
     }
 
     public function switchToCod(Request $request, Order $order): JsonResponse
