@@ -10,6 +10,23 @@ class HomepageTrustBadgeTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_badges_accept_new_icon_names_and_validate_their_length(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'icons@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $token = $admin->createToken('test', ['admin:basic'])->plainTextToken;
+        $badge = ['icon' => 'Check', 'label' => 'Verified', 'tone' => 'blue', 'hidden' => false];
+
+        $this->withToken($token)->postJson('/api/admin/homepage/trust-badges', ['badges' => [$badge]])
+            ->assertOk()->assertJsonPath('0.icon', 'Check');
+        $this->getJson('/api/homepage/trust-badges')->assertOk()->assertJsonPath('0.icon', 'Check');
+
+        foreach (['', str_repeat('a', 41), 123] as $invalidIcon) {
+            $this->withToken($token)->postJson('/api/admin/homepage/trust-badges', ['badges' => [[...$badge, 'icon' => $invalidIcon]]])
+                ->assertUnprocessable()->assertJsonValidationErrors('badges.0.icon');
+        }
+        $this->getJson('/api/homepage/trust-badges')->assertOk()->assertJsonPath('0.icon', 'Check');
+    }
+
     public function test_super_admin_can_replace_badges_and_public_sees_only_visible_badges(): void
     {
         $super = Admin::create(['name' => 'Super', 'email' => 'super-badge@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
