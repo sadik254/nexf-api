@@ -18,7 +18,18 @@ class Order extends Model
     public const MANUAL_PAYMENT_CODES = ['bangla_qr', 'bkash', 'nagad', 'rocket', 'upay', 'bank'];
     protected $with = ['couponRedemptions.coupon'];
     protected $appends = ['applied_discounts', 'payable', 'credited_amount', 'refund_requires_manual'];
-    protected $hidden = ['couponRedemptions', 'refund_ownership_verified', 'cashback_policy', 'refundParcels', 'cancelled_by_admin_id'];
+    protected $hidden = ['couponRedemptions', 'refund_ownership_verified', 'cashback_policy', 'refundParcels', 'cancelled_by_admin_id', 'refunded_by_admin_id', 'payment_received_by_admin_id'];
+
+    public function toArray(): array
+    {
+        $result = parent::toArray();
+        if (request()->is('api/admin/*') && (request()->attributes->get('order_actor') ?? request()->user()) instanceof Admin) {
+            $actors = app(\App\Services\ConsoleActorService::class);
+            $result['refunded_by'] = $actors->visible('admin', $this->refunded_by_admin_id, request());
+            $result['payment_received_by'] = $actors->visible('admin', $this->payment_received_by_admin_id, request());
+        }
+        return $result;
+    }
 
     public function getCreditedAmountAttribute($value): float
     {
@@ -152,6 +163,8 @@ class Order extends Model
             }
             if ($order->isDirty('paid_amount') && in_array($order->payment_method_code, self::MANUAL_PAYMENT_CODES, true)) {
                 $order->payment_received_at = (float) $order->paid_amount > 0 ? ($order->payment_received_at ?? now()) : null;
+                $actor = request()->attributes->get('order_actor') ?? request()->user();
+                $order->payment_received_by_admin_id = $order->payment_received_at && $actor instanceof Admin ? $actor->id : null;
             }
         });
         // Money in or out changes what each unshipped parcel collects on delivery.

@@ -50,7 +50,10 @@ class CustomerNotificationTest extends TestCase
 
         $paid = $this->withToken($customerToken)->postJson('/api/customers/withdrawals', ['amount' => 60, 'method' => 'bKash', 'account_details' => '01700000000'])->assertCreated()->json('id');
         $rejected = $this->withToken($customerToken)->postJson('/api/customers/withdrawals', ['amount' => 40, 'method' => 'bKash', 'account_details' => '01700000000'])->assertCreated()->json('id');
-        $this->withToken($adminToken)->postJson("/api/admin/withdrawals/{$paid}", ['status' => 'paid', 'transaction_id' => 'TX9'])->assertOk();
+        $this->withToken($adminToken)->postJson("/api/admin/withdrawals/{$paid}", ['status' => 'paid', 'transaction_id' => 'TX9'])->assertOk()->assertJsonPath('processed_by.id', $admin->id)->assertJsonPath('processed_by.role', 'super_admin');
+        $rows = $this->withToken($adminToken)->getJson('/api/admin/withdrawals')->assertOk()->json('data');
+        $this->assertSame($admin->id, collect($rows)->firstWhere('id', $paid)['processed_by']['id']);
+        $this->withToken($customerToken)->getJson('/api/customers/withdrawals')->assertOk()->assertJsonMissingPath('requests.data.1.processed_by')->assertJsonMissingPath('requests.data.1.processed_by_admin_id');
         $this->withToken($adminToken)->postJson("/api/admin/withdrawals/{$rejected}", ['status' => 'rejected'])->assertOk();
         $this->assertSame('৳60 sent. Transaction ID TX9', CustomerInSiteNotification::where('type', 'withdraw_paid')->value('body'));
         $this->assertSame('৳40 is back in your NEXF Balance.', CustomerInSiteNotification::where('type', 'withdraw_rejected')->value('body'));

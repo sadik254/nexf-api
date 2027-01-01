@@ -55,7 +55,9 @@ class ManualDeliveryResultController extends Controller
             if ($lockedOrder->refunded_at && $lockedOrder->refundParcels()->where('store_group_id', $parcel->id)->exists() && $parcel->delivery_result !== $result) {
                 throw ValidationException::withMessages(['status' => ['Clear the refund before changing the order status.']]);
             }
-            $parcel->update(['collected_amount' => $amount, 'kept_items' => $kept, 'delivery_result' => $result, 'delivery_result_at' => $parcel->delivery_result_at ?? now(), 'cancelled_at' => $result === 'not_received' ? ($parcel->cancelled_at ?? $parcel->delivery_result_at ?? now()) : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null]);
+            [$actorType, $actorId] = app(\App\Services\ConsoleActorService::class)->current($request);
+            $parcel->manualCollection = true;
+            $parcel->update(['collected_amount' => $amount, 'collected_by_type' => $actorType, 'collected_by_id' => $actorId, 'collected_at' => now(), 'kept_items' => $kept, 'delivery_result' => $result, 'delivery_result_at' => $parcel->delivery_result_at ?? now(), 'cancelled_at' => $result === 'not_received' ? ($parcel->cancelled_at ?? $parcel->delivery_result_at ?? now()) : null, 'cancelled_by' => $result === 'not_received' ? 'courier' : null]);
             if ($result === 'not_received') {
                 $parcel->items()->whereNotIn('fulfillment_status', ['cancelled', 'returned'])->update(['fulfillment_status' => 'cancelled', 'delivered_at' => null, 'courier_cancelled' => true]);
             } else {

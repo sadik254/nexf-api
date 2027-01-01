@@ -186,7 +186,7 @@ class ManualPaymentTest extends TestCase
             'paid_amount' => 25,
             'payment_sender' => 'Counter payment',
             'payment_reference' => 'Manual entry',
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('order.payment_received_by.id', $admin->id);
         $this->assertDatabaseHas('orders', [
             'id' => $order->id, 'paid_amount' => 25,
             'payment_sender' => 'Counter payment', 'payment_reference' => 'Manual entry',
@@ -195,7 +195,7 @@ class ManualPaymentTest extends TestCase
 
         $this->withToken($token)->postJson("/api/admin/orders/{$order->id}/payment/delete")
             ->assertOk()
-            ->assertJsonPath('message', 'Payment deleted.');
+            ->assertJsonPath('message', 'Payment deleted.')->assertJsonPath('order.payment_received_by', null);
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'paid_amount' => 0]);
         $this->assertNull($order->fresh()->payment_received_at);
     }

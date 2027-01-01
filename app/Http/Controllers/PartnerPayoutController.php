@@ -105,7 +105,7 @@ class PartnerPayoutController extends Controller
     public function adminIndex(Request $request): JsonResponse
     {
         $data = $request->validate(['payee' => ['nullable', Rule::in(['seller', 'reseller'])], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
-        $rows = PartnerWithdrawal::query()->with(['seller:id,seller_name,store_name,email,phone', 'reseller:id,name,email,phone', 'account'])
+        $rows = PartnerWithdrawal::query()->with(['seller:id,seller_name,store_name,email,phone', 'reseller:id,name,email,phone', 'account', 'processedBy:id,name,role'])
             ->when(($data['payee'] ?? null) === 'seller', fn ($query) => $query->whereNotNull('seller_id'))
             ->when(($data['payee'] ?? null) === 'reseller', fn ($query) => $query->whereNotNull('reseller_id'))
             ->latest()->paginate($data['per_page'] ?? 25);
@@ -125,7 +125,7 @@ class PartnerPayoutController extends Controller
                 app(\App\Services\SellerPayoutAllocationService::class)->allocate($seller, $locked, $this->earnings('seller', $seller));
             }
             $locked->update(['status' => $data['status'], 'transaction_id' => $data['transaction_id'] ?? null, 'admin_note' => $data['admin_note'] ?? null, 'processed_by_admin_id' => $admin->id, 'processed_at' => now()]);
-            return $locked->fresh(['seller:id,seller_name,store_name,email,phone', 'reseller:id,name,email,phone', 'account']);
+            return $locked->fresh(['seller:id,seller_name,store_name,email,phone', 'reseller:id,name,email,phone', 'account', 'processedBy:id,name,role']);
         });
         return response()->json($this->adminRow($row));
     }
@@ -269,5 +269,5 @@ class PartnerPayoutController extends Controller
     private function account(PartnerPayoutAccount $account): array { return ['id' => (string) $account->id, 'provider' => $account->provider, 'account' => $account->account, 'holder' => $account->holder, 'bank' => $account->bank, 'branch' => $account->branch, 'isSelected' => $account->is_selected]; }
     private function accountSnapshot(PartnerPayoutAccount $account): array { return ['method' => $account->provider, 'account_details' => json_encode(['provider' => $account->provider, 'account' => $account->account, 'holder' => $account->holder, 'bank' => $account->bank, 'branch' => $account->branch], JSON_THROW_ON_ERROR)]; }
     private function withdrawalRow(PartnerWithdrawal $row): array { $data = $row->toArray(); if ($row->method === null && $row->account && $row->created_at && $row->account->updated_at && $row->account->updated_at->lt($row->created_at)) $data = array_merge($data, $this->accountSnapshot($row->account)); return $data; }
-    private function adminRow(PartnerWithdrawal $row): array { $payee = $row->seller ?: $row->reseller; return $this->withdrawalRow($row) + ['payee' => ['name' => $payee?->seller_name ?? $payee?->name, 'email' => $payee?->email, 'phone' => $payee?->phone, 'store_name' => $payee instanceof Seller ? $payee->store_name : null], 'payee_type' => $row->seller_id ? 'seller' : 'reseller']; }
+    private function adminRow(PartnerWithdrawal $row): array { $payee = $row->seller ?: $row->reseller; return $this->withdrawalRow($row) + ['processed_by' => $row->processedBy?->only(['id', 'name', 'role']), 'payee' => ['name' => $payee?->seller_name ?? $payee?->name, 'email' => $payee?->email, 'phone' => $payee?->phone, 'store_name' => $payee instanceof Seller ? $payee->store_name : null], 'payee_type' => $row->seller_id ? 'seller' : 'reseller']; }
 }

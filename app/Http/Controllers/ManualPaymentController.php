@@ -224,7 +224,7 @@ class ManualPaymentController extends Controller
 
     private function state(Order $order): array
     {
-        return [
+        $state = [
             'id' => $order->id,
             'order_number' => $order->order_number,
             'status' => $order->status,
@@ -243,6 +243,10 @@ class ManualPaymentController extends Controller
             'payment_received_at' => $order->payment_received_at,
             'payment_rejected_at' => $order->payment_rejected_at,
         ];
+        if (request()->is('api/admin/*') && request()->user() instanceof Admin) {
+            $state['payment_received_by'] = app(\App\Services\ConsoleActorService::class)->visible('admin', $order->payment_received_by_admin_id, request());
+        }
+        return $state;
     }
 
     private function payable(Order $order): float

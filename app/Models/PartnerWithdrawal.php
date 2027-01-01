@@ -16,4 +16,5 @@ class PartnerWithdrawal extends Model
     public function seller() { return $this->belongsTo(Seller::class); }
     public function reseller() { return $this->belongsTo(Reseller::class); }
     public function account() { return $this->belongsTo(PartnerPayoutAccount::class, 'partner_payout_account_id'); }
+    public function processedBy() { return $this->belongsTo(Admin::class, 'processed_by_admin_id'); }
 }

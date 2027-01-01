@@ -114,11 +114,11 @@ class PartnerPayoutTest extends TestCase
         $this->assertDatabaseCount('seller_payout_allocations', 0);
         $withdrawal = $this->withToken($sellerToken)->postJson('/api/seller/payouts/withdraw', ['amount' => 1500, 'payout_account_id' => $accountId])->assertCreated()->assertJsonPath('method', 'bkash')->json('id');
         $this->withToken($sellerToken)->postJson("/api/seller/payout-accounts/{$accountId}", ['provider' => 'nagad', 'account' => '01800000000'])->assertOk();
-        $this->withToken($adminToken)->postJson("/api/admin/partner-withdrawals/{$withdrawal}", ['status' => 'paid', 'transaction_id' => 'TX1'])->assertOk();
+        $this->withToken($adminToken)->postJson("/api/admin/partner-withdrawals/{$withdrawal}", ['status' => 'paid', 'transaction_id' => 'TX1'])->assertOk()->assertJsonPath('processed_by.id', $admin->id)->assertJsonPath('processed_by.name', 'Admin')->assertJsonPath('processed_by.role', 'admin');
         $response = $this->withToken($sellerToken)->getJson('/api/seller/payouts')->assertOk()->assertJsonPath('earnings.0.order_number', 'SNAP-1')->assertJsonPath('earnings.0.withdrawal_reference', 'PAY-'.str_pad((string) $withdrawal, 5, '0', STR_PAD_LEFT))->assertJsonPath('withdrawals.0.method', 'bkash');
         $this->assertSame('01700000000', json_decode($response->json('withdrawals.0.account_details'), true)['account']);
         $this->withToken($sellerToken)->postJson("/api/seller/payout-accounts/{$accountId}/delete")->assertOk();
-        $this->withToken($adminToken)->getJson('/api/admin/partner-withdrawals')->assertOk()->assertJsonPath('data.0.method', 'bkash');
+        $this->withToken($adminToken)->getJson('/api/admin/partner-withdrawals')->assertOk()->assertJsonPath('data.0.method', 'bkash')->assertJsonPath('data.0.processed_by.id', $admin->id);
     }
 
     public function test_seller_manages_a_payout_account_and_admin_settles_request(): void

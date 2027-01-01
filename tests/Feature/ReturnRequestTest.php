@@ -88,7 +88,8 @@ class ReturnRequestTest extends TestCase
         $this->withToken($sellerToken)->getJson('/api/seller/return-requests')->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.item.variation_image', 'https://media.test/coat-red.jpg')->assertJsonPath('data.0.item.line_image', 'https://media.test/coat-women.jpg');
         $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$id}", ['status' => 'approved'])->assertOk()->assertJsonPath('status', 'approved');
         $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$id}", ['status' => 'received'])->assertOk()->assertJsonPath('status', 'received');
-        $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$id}", ['status' => 'refunded', 'refund_amount' => 100, 'outcome_reference' => 'TX-1'])->assertOk()->assertJsonPath('status', 'refunded');
+        $this->withToken($sellerToken)->postJson("/api/seller/return-requests/{$id}", ['status' => 'refunded', 'refund_amount' => 100, 'outcome_reference' => 'TX-1'])->assertOk()->assertJsonPath('status', 'refunded')->assertJsonPath('refunded_by.id', $seller->id)->assertJsonPath('refunded_by.role', 'seller');
+        $this->withToken($customerToken)->getJson("/api/customers/return-requests/{$id}")->assertOk()->assertJsonMissingPath('refunded_by');
         $this->assertDatabaseHas('support_tickets', ['id' => $ticket->id, 'status' => 'resolved']);
         Mail::assertSent(NoticeMail::class, 1);
         $reference = ReturnRequest::findOrFail($id)->reference;

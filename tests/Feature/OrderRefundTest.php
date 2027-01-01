@@ -74,11 +74,11 @@ class OrderRefundTest extends TestCase
         $base = ['amount' => 200, 'method' => 'bkash', 'number' => '01711000000'];
         $this->withToken($token)->postJson($url, $base)->assertUnprocessable()->assertJsonValidationErrors('parcels');
         $this->withToken($token)->postJson($url, $base + ['parcels' => [['group_id' => $one->id, 'amount' => 100]]])->assertUnprocessable()->assertJsonValidationErrors('parcels');
-        $this->withToken($token)->postJson($url, $base + ['parcels' => [['group_id' => $one->id, 'amount' => 50], ['group_id' => $two->id, 'amount' => 150]]])->assertOk()->assertJsonPath('order.refund_parcels.0.group_id', $one->id);
+        $this->withToken($token)->postJson($url, $base + ['parcels' => [['group_id' => $one->id, 'amount' => 50], ['group_id' => $two->id, 'amount' => 150]]])->assertOk()->assertJsonPath('order.refund_parcels.0.group_id', $one->id)->assertJsonPath('order.refunded_by.id', $admin->id);
         $this->withToken($token)->getJson("/api/admin/orders/{$order->id}")->assertOk()->assertJsonPath('refund_parcels.1.amount', 150);
         $this->withToken($token)->getJson('/api/admin/orders')->assertOk()->assertJsonPath('data.0.refund_parcels.0.group_id', $one->id);
         $this->assertDatabaseCount('order_refund_parcels', 2);
-        $this->withToken($token)->postJson($url.'/delete')->assertOk()->assertJsonPath('order.refund_parcels', []);
+        $this->withToken($token)->postJson($url.'/delete')->assertOk()->assertJsonPath('order.refund_parcels', [])->assertJsonPath('order.refunded_by', null);
         $this->assertDatabaseCount('order_refund_parcels', 0);
     }
 

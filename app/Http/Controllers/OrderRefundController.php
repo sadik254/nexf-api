@@ -74,6 +74,7 @@ class OrderRefundController extends Controller
                 $split = app(OrderRefundAmounts::class)->split($amountPaisa, (int) round($withdrawablePaid * 100), (int) round($withdrawableReturns * 100));
                 app(OrderRefundLedger::class)->set($locked, $split['reward'], $split['withdrawable']);
             }
+            $locked->refunded_by_admin_id = $request->user()->id;
             $locked->update(['refunded_at' => $locked->refunded_at ?? now(), 'refunded_amount' => $amountPaisa / 100, 'refunded_to' => $accountRefund ? 'balance' : 'manual', 'refunded_method' => $accountRefund ? null : $data['method'], 'refunded_number' => $accountRefund ? null : $data['number'], 'refunded_reference' => $accountRefund ? null : ($data['reference'] ?? null)]);
             $locked->refundParcels()->delete();
             foreach ($parts ?? [] as $part) $locked->refundParcels()->create(['store_group_id' => $part['group_id'], 'amount' => $part['amount']]);
@@ -98,6 +99,7 @@ class OrderRefundController extends Controller
                 Customer::query()->whereKey($locked->customer_id)->lockForUpdate()->firstOrFail();
                 app(OrderRefundLedger::class)->set($locked, 0, 0);
             }
+            $locked->refunded_by_admin_id = null;
             $locked->update(['refunded_at' => null, 'refunded_amount' => null, 'refunded_to' => null, 'refunded_method' => null, 'refunded_number' => null, 'refunded_reference' => null]);
             $locked->refundParcels()->delete();
             if (! $locked->storeGroups()->where('historical_delivery_result', true)->exists()) app(\App\Services\WalletRewardService::class)->reconcileCashback($locked);

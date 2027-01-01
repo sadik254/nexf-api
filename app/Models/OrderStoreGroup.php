@@ -14,7 +14,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class OrderStoreGroup extends Model
 {
-    protected $hidden = ['courier_event_at', 'historical_delivery_result', 'historical_payout_snapshot', 'kept_items'];
+    public bool $manualCollection = false;
+    protected static function booted(): void
+    {
+        static::saving(function (self $group): void {
+            if ($group->isDirty('collected_amount') && ($group->collected_amount === null || ! $group->manualCollection)) {
+                $group->collected_by_type = null;
+                $group->collected_by_id = null;
+                $group->collected_at = null;
+            }
+        });
+    }
+    protected $hidden = ['courier_event_at', 'historical_delivery_result', 'historical_payout_snapshot', 'kept_items', 'collected_by_type', 'collected_by_id', 'collected_at'];
     protected $fillable = [
         'order_id',
         'number',
@@ -41,6 +52,7 @@ class OrderStoreGroup extends Model
         'cancelled_at',
         'cancelled_by',
         'collected_amount',
+        'collected_by_type', 'collected_by_id', 'collected_at',
         'kept_items',
         'historical_delivery_result',
         'historical_payout_snapshot',
@@ -69,6 +81,7 @@ class OrderStoreGroup extends Model
             'prepaid_amount' => 'decimal:2',
             'cod_amount' => 'decimal:2',
             'collected_amount' => 'decimal:2',
+            'collected_at' => 'datetime',
             'kept_items' => 'boolean',
             'historical_delivery_result' => 'boolean',
             'historical_payout_snapshot' => 'array',
@@ -89,6 +102,8 @@ class OrderStoreGroup extends Model
         $actor = $request->attributes->get('order_actor') ?? $request->attributes->get('seller_staff') ?? $request->user();
         if ($request->is('api/admin/*', 'api/seller/*') && ($actor instanceof Admin || $actor instanceof Seller || $actor instanceof SellerStaff)) {
             $result['kept_items'] = $this->kept_items;
+            $result['collected_at'] = $this->collected_at?->toJSON();
+            $result['collected_by'] = app(\App\Services\ConsoleActorService::class)->visible($this->collected_by_type, $this->collected_by_id, $request);
         }
         return $result;
     }

@@ -25,7 +25,7 @@ class ManualDeliveryResultTest extends TestCase
         $this->withToken($admin->createToken('test', ['admin'])->plainTextToken);
         $this->postJson($url, ['collected_amount' => 150])->assertUnprocessable()->assertJsonPath('errors.kept_items.0', 'Pick Yes or No.');
         $this->postJson($url, ['collected_amount' => 150, 'kept_items' => 'no'])->assertUnprocessable()->assertJsonPath('errors.kept_items.0', 'Pick Yes or No.');
-        $this->postJson($url, ['collected_amount' => 150, 'kept_items' => false])->assertOk()->assertJsonPath('order.store_groups.0.kept_items', false);
+        $this->postJson($url, ['collected_amount' => 150, 'kept_items' => false])->assertOk()->assertJsonPath('order.store_groups.0.kept_items', false)->assertJsonPath('order.store_groups.0.collected_by.id', $admin->id)->assertJsonPath('order.store_groups.0.collected_by.role', 'super_admin');
         $this->assertSame('not_received', $group->fresh()->delivery_result);
         $group->update(['prepaid_amount' => 100]);
         $this->postJson($url, ['collected_amount' => 130, 'kept_items' => true])->assertOk()->assertJsonPath('order.store_groups.0.kept_items', true);
@@ -45,14 +45,14 @@ class ManualDeliveryResultTest extends TestCase
         $group = OrderStoreGroup::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'number' => 'ZERO-KEPT-STORE', 'store_name' => 'Store', 'ships_by' => 'seller', 'status' => 'delivered', 'subtotal' => 500, 'shipping_charge' => 0, 'prepaid_amount' => 500, 'cod_amount' => 0, 'collected_amount' => 0, 'courier_status' => 'partial_delivered', 'delivery_result' => 'partial']);
         OrderItem::create(['order_id' => $order->id, 'seller_id' => $seller->id, 'store_group_id' => $group->id, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 500, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'delivered']);
         $sellerUrl = "/api/seller/orders/{$order->id}/groups/{$group->id}/delivery-result";
-        $this->withToken($seller->createToken('test', ['seller'])->plainTextToken)->postJson($sellerUrl, ['collected_amount' => 0, 'kept_items' => false])->assertOk()->assertJsonPath('order.store_groups.0.kept_items', false);
+        $this->withToken($seller->createToken('test', ['seller'])->plainTextToken)->postJson($sellerUrl, ['collected_amount' => 0, 'kept_items' => false])->assertOk()->assertJsonPath('order.store_groups.0.kept_items', false)->assertJsonPath('order.store_groups.0.collected_by.id', $seller->id);
         $this->assertSame('not_received', $group->fresh()->delivery_result);
         $this->postJson($sellerUrl, ['collected_amount' => 0, 'kept_items' => true])->assertUnprocessable();
-        $this->withToken($customer->createToken('test', ['customer:basic'])->plainTextToken)->getJson("/api/customers/orders/{$order->id}")->assertOk()->assertJsonMissingPath('store_groups.0.kept_items');
+        $this->withToken($customer->createToken('test', ['customer:basic'])->plainTextToken)->getJson("/api/customers/orders/{$order->id}")->assertOk()->assertJsonMissingPath('store_groups.0.kept_items')->assertJsonMissingPath('store_groups.0.collected_by')->assertJsonMissingPath('store_groups.0.collected_by_id')->assertJsonMissingPath('store_groups.0.collected_at');
         $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->postJson("/api/admin/orders/{$order->id}/groups/{$group->id}/delivery-result", ['collected_amount' => 0, 'kept_items' => true])->assertOk();
         $this->assertSame('partial', $group->fresh()->delivery_result);
         $this->getJson('/api/admin/orders')->assertOk()->assertJsonPath('data.0.store_groups.0.kept_items', true);
-        $this->withToken($seller->createToken('test-again', ['seller'])->plainTextToken)->getJson('/api/seller/orders')->assertOk()->assertJsonPath('data.0.store_groups.0.kept_items', true);
+        $this->withToken($seller->createToken('test-again', ['seller'])->plainTextToken)->getJson('/api/seller/orders')->assertOk()->assertJsonPath('data.0.store_groups.0.kept_items', true)->assertJsonPath('data.0.store_groups.0.collected_by', null);
         $this->withToken($customer->createToken('test-again', ['customer:basic'])->plainTextToken)->getJson('/api/customers/orders')->assertOk()->assertJsonMissingPath('data.0.store_groups.0.kept_items');
     }
 
@@ -99,7 +99,7 @@ class ManualDeliveryResultTest extends TestCase
         $this->withToken($other->createToken('test', ['seller'])->plainTextToken)->postJson($url, ['collected_amount' => 300])->assertNotFound();
         $staff = \App\Models\SellerStaff::create(['seller_id' => $seller->id, 'name' => 'Store staff', 'email' => 'result-staff@example.test', 'password' => 'password123', 'status' => 'active']);
         $token = $staff->createToken('test', ['seller:basic'])->plainTextToken;
-        $this->withToken($token)->postJson($url, ['collected_amount' => 300, 'kept_items' => true])->assertOk()->assertJsonPath('order.id', $order->id);
+        $this->withToken($token)->postJson($url, ['collected_amount' => 300, 'kept_items' => true])->assertOk()->assertJsonPath('order.id', $order->id)->assertJsonPath('order.store_groups.0.collected_by.id', $staff->id)->assertJsonPath('order.store_groups.0.collected_by.role', 'seller_staff');
         $this->withToken($token)->postJson($url, ['collected_amount' => 200, 'kept_items' => true])->assertUnprocessable()->assertJsonValidationErrors('collected_amount');
         $this->assertEquals(300, $group->fresh()->collected_amount);
         $this->assertDatabaseHas('audit_logs', ['actor_type' => 'seller_staff', 'actor_id' => $staff->id, 'action' => 'order.delivery_result_updated']);

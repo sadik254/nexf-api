@@ -215,6 +215,9 @@ class ReturnRequestController extends Controller
         if (in_array($next, ['approved', 'rejected'], true)) $updates['reviewed_at'] = now();
         if ($next === 'received') $updates['received_at'] = now();
         if (in_array($next, ['refunded', 'exchanged'], true)) { $updates['completed_at'] = now(); $updates['outcome_reference'] = $data['outcome_reference'] ?? $returnRequest->outcome_reference; $updates['refund_amount'] = $data['refund_amount'] ?? null; }
+        if ($next === 'refunded') {
+            [$updates['refunded_by_type'], $updates['refunded_by_id']] = app(\App\Services\ConsoleActorService::class)->current($request);
+        }
         DB::transaction(function () use ($returnRequest, $updates, $next) {
             $order = \App\Models\Order::query()->lockForUpdate()->findOrFail($returnRequest->order_id);
             $lockedReturn = ReturnRequest::query()->lockForUpdate()->findOrFail($returnRequest->id);
@@ -239,7 +242,9 @@ class ReturnRequestController extends Controller
                     }
                 }
             }
-            $lockedReturn->update($updates);
+            $lockedReturn->fill(\Illuminate\Support\Arr::except($updates, ['refunded_by_type', 'refunded_by_id']));
+            if ($next === 'refunded') $lockedReturn->forceFill(['refunded_by_type' => $updates['refunded_by_type'], 'refunded_by_id' => $updates['refunded_by_id']]);
+            $lockedReturn->save();
             if ($next === 'refunded' && $lockedReturn->refund_to === 'balance') {
                 app(\App\Services\WalletLedgerService::class)->refundCredit($returnRequest->fresh('order', 'customer'), (float) $updates['refund_amount']);
             }
