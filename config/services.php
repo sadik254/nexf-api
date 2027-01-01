@@ -39,6 +39,8 @@ return [
         'secret_key' => env('STEADFAST_SECRET_KEY'),
         'webhook_token' => env('STEADFAST_WEBHOOK_TOKEN'),
         'timeout' => (int) env('STEADFAST_TIMEOUT', 15),
+        'reconcile_enabled' => (bool) env('STEADFAST_RECONCILE_ENABLED', false),
+        'reconcile_delay_ms' => (int) env('STEADFAST_RECONCILE_DELAY_MS', 1000),
     ],
 
     'slack' => [

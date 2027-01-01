@@ -97,6 +97,26 @@ class SteadfastService
         ];
     }
 
+    /** Retrieve the current status using the account that booked this parcel. */
+    public function deliveryStatus(OrderStoreGroup $group): string
+    {
+        $group->loadMissing('seller');
+        if ($group->ships_by === 'seller' && ! $group->seller) {
+            throw ValidationException::withMessages(['courier' => ['The parcel store is unavailable.']]);
+        }
+        if (! in_array($group->ships_by, ['seller', 'nexf'], true) || ! filled($group->courier_consignment_id)) {
+            throw ValidationException::withMessages(['courier' => ['The parcel has no valid Steadfast account or consignment.']]);
+        }
+        [$apiKey, $secretKey] = $this->credentials($group->ships_by === 'seller' ? $group->seller : null);
+        $response = Http::timeout(config('services.steadfast.timeout', 15))->acceptJson()
+            ->withHeaders(['Api-Key' => $apiKey, 'Secret-Key' => $secretKey])
+            ->get(rtrim(config('services.steadfast.base_url'), '/') . '/status_by_cid/' . rawurlencode((string) $group->courier_consignment_id));
+        if (! $response->successful() || (int) $response->json('status') !== 200 || ! is_string($response->json('delivery_status')) || trim($response->json('delivery_status')) === '') {
+            throw ValidationException::withMessages(['courier' => ['The courier status is unavailable.']]);
+        }
+        return strtolower(trim($response->json('delivery_status')));
+    }
+
     /** The consignment for one group, or why it can't be booked. */
     private function parcel(OrderStoreGroup $group): array|string
     {

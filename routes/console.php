@@ -19,6 +19,9 @@ Artisan::command('support:fetch-replies', function (SupportInboxService $inbox):
 })->purpose('Fetch verified guest support replies from the support IMAP inbox');
 
 Schedule::command('orders:expire-unpaid-manual')->everyMinute();
+// Keep automatic writes disabled until the production preview has been reviewed.
+Schedule::command('courier:reconcile-shipped --apply')->dailyAt('03:00')->timezone('Asia/Dhaka')
+    ->withoutOverlapping(1440)->when(fn () => config('services.steadfast.reconcile_enabled', false));
 Schedule::command('support:fetch-replies')->everyMinute()->withoutOverlapping();
 
 Artisan::command('marketing:send-meta-events', function (MetaConversionsApiService $meta): void {
