@@ -15,6 +15,51 @@ class HouseStoreDashboardAndReturnTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_house_analytics_excludes_other_stores_and_apportions_discounts(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'house-scope@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'house-scope-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'house-scope-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        $houseCategory = \App\Models\ProductCategory::create(['name' => 'House category', 'slug' => 'house-scope-category']);
+        $sellerCategory = \App\Models\ProductCategory::create(['name' => 'Seller category', 'slug' => 'seller-scope-category']);
+        $house = \App\Models\Product::create(['name' => 'House product', 'slug' => 'house-scope-product', 'category_id' => $houseCategory->id, 'product_type' => 'simple', 'status' => 'active']);
+        $product = \App\Models\Product::create(['seller_id' => $seller->id, 'name' => 'Seller product', 'slug' => 'seller-scope-product', 'category_id' => $sellerCategory->id, 'product_type' => 'simple', 'status' => 'active']);
+        $order = $this->order('HOUSE-SCOPE');
+        foreach ([[$house, null, 100], [$product, $seller->id, 300]] as [$productRow, $sellerId, $amount]) OrderItem::create(['order_id' => $order->id, 'seller_id' => $sellerId, 'product_id' => $productRow->id, 'product_name' => $productRow->name, 'quantity' => 1, 'unit_selling_price' => $amount, 'unit_buying_price' => 0, 'line_subtotal' => $amount, 'line_cost' => 0, 'line_profit' => $amount, 'fulfillment_status' => 'delivered']);
+        $other = $this->order('SELLER-ONLY');
+        $other->update(['discount_total' => 50]);
+        OrderItem::create(['order_id' => $other->id, 'seller_id' => $seller->id, 'product_id' => $product->id, 'product_name' => $product->name, 'quantity' => 5, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 500, 'line_cost' => 0, 'line_profit' => 500, 'fulfillment_status' => 'delivered']);
+        $token = $admin->createToken('test', ['admin'])->plainTextToken;
+        $response = $this->withToken($token)->getJson('/api/admin/dashboard?store=house')->assertOk()
+            ->assertJsonPath('stats.orders', 1)->assertJsonPath('stats.average_order_value', 100)
+            ->assertJsonPath('sales_breakdown.discounts', 0)->assertJsonPath('sales_breakdown.total_sales', 100)
+            ->assertJsonCount(1, 'top_products')->assertJsonPath('top_products.0.name', 'House product')
+            ->assertJsonCount(1, 'top_categories')->assertJsonPath('top_categories.0.name', 'House category');
+        $this->assertSame(1, collect($response->json('order_pipeline'))->sum('value'));
+        $order->update(['discount_total' => 80]);
+        $this->withToken($token)->getJson('/api/admin/dashboard?store=house')->assertOk()->assertJsonPath('sales_breakdown.discounts', 20);
+        $group = \App\Models\OrderStoreGroup::create(['order_id' => $order->id, 'number' => 'HOUSE-SCOPE-NEXF', 'store_name' => 'House', 'ships_by' => 'nexf', 'status' => 'delivered', 'subtotal' => 400, 'shipping_charge' => 0, 'discount_share' => 40]);
+        OrderItem::where('order_id', $order->id)->update(['store_group_id' => $group->id]);
+        $this->withToken($token)->getJson('/api/admin/dashboard?store=house')->assertOk()->assertJsonPath('sales_breakdown.discounts', 10)->assertJsonPath('sales_breakdown.total_sales', 90);
+        $group->update(['delivery_result' => 'partial', 'collected_amount' => 220]);
+        $this->withToken($token)->getJson('/api/admin/dashboard?store=house')->assertOk()
+            ->assertJsonPath('stats.revenue', 55)->assertJsonPath('stats.average_order_value', 55)
+            ->assertJsonPath('top_products.0.revenue', 55)->assertJsonPath('top_categories.0.revenue', 55)
+            ->assertJsonPath('sales_breakdown.discounts', 0)->assertJsonPath('sales_breakdown.total_sales', 55);
+    }
+
+    public function test_house_order_change_excludes_seller_only_orders_in_both_periods(): void
+    {
+        $admin = Admin::create(['name' => 'Super', 'email' => 'house-compare@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'house-compare-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'house-compare-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        foreach ([['CURRENT', null, '2026-12-20 06:00:00'], ['CURRENT-SELLER', $seller->id, '2026-12-20 06:00:00'], ['PREVIOUS', null, '2026-12-19 06:00:00'], ['PREVIOUS-SELLER', $seller->id, '2026-12-19 06:00:00'], ['PREVIOUS-SELLER-2', $seller->id, '2026-12-19 06:00:00']] as [$number, $sellerId, $placed]) {
+            $order = $this->order('COMPARE-'.$number);
+            $order->update(['placed_at' => $placed]);
+            OrderItem::create(['order_id' => $order->id, 'seller_id' => $sellerId, 'product_name' => 'Item', 'quantity' => 1, 'unit_selling_price' => 100, 'unit_buying_price' => 0, 'line_subtotal' => 100, 'line_cost' => 0, 'line_profit' => 100, 'fulfillment_status' => 'delivered']);
+        }
+        $this->withToken($admin->createToken('test', ['admin'])->plainTextToken)->getJson('/api/admin/dashboard?store=house&from=2026-12-20&to=2026-12-20')
+            ->assertOk()->assertJsonPath('stats.orders', 1)->assertJsonPath('stats.orders_change', 0);
+    }
+
     public function test_house_dashboard_uses_only_house_order_lines(): void
     {
         $admin = Admin::create(['name' => 'Super', 'email' => 'house-dashboard@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);

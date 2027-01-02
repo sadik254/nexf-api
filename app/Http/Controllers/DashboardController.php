@@ -77,6 +77,7 @@ class DashboardController extends Controller
     ];
     public function admin(Request $request): JsonResponse
     {
+        $this->partialOrderCache = [];
         abort_unless($request->user() instanceof Admin, 403);
         $data = $request->validate([
             'seller_id' => ['sometimes', 'nullable', 'integer', 'exists:sellers,id'],
@@ -93,6 +94,7 @@ class DashboardController extends Controller
 
     public function seller(Request $request): JsonResponse
     {
+        $this->partialOrderCache = [];
         $seller = $request->user();
         abort_unless($seller instanceof Seller, 403);
         [$from, $to, $previousFrom, $previousTo] = $this->period($request);
@@ -123,8 +125,8 @@ class DashboardController extends Controller
 
     private function payload(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $previousFrom, CarbonImmutable $previousTo, bool $houseOnly = false): array
     {
-        $orders = $this->orders($seller)->placedBetween($from->utc(), $to->utc());
-        $previousOrders = $this->orders($seller)->placedBetween($previousFrom->utc(), $previousTo->utc());
+        $orders = $this->orders($seller)->when($houseOnly, fn ($q) => $q->whereHas('items', fn ($items) => $items->whereNull('seller_id')))->placedBetween($from->utc(), $to->utc());
+        $previousOrders = $this->orders($seller)->when($houseOnly, fn ($q) => $q->whereHas('items', fn ($items) => $items->whereNull('seller_id')))->placedBetween($previousFrom->utc(), $previousTo->utc());
         $revenue = $this->revenue($seller, $from, $to);
         $previousRevenue = $this->revenue($seller, $previousFrom, $previousTo);
         $orderCount = (clone $orders)->count();
@@ -157,11 +159,11 @@ class DashboardController extends Controller
             ],
             'sales_trend' => $this->trend($seller, $from->startOfMonth()->subMonths(7), $to),
             'metric_trends' => $this->metricTrends($seller, $from, $to),
-            'order_pipeline' => $this->pipeline($seller, $from, $to),
-            'top_products' => $this->topProducts($seller, $from, $to),
+            'order_pipeline' => $this->pipeline($seller, $from, $to, $houseOnly),
+            'top_products' => $this->topProducts($seller, $from, $to, $houseOnly),
             'top_sellers' => $seller ? [] : $this->topSellers($from, $to),
             'sales_breakdown' => $this->salesBreakdown($seller, $from, $to, $houseOnly),
-            'top_categories' => $this->topCategories($seller, $from, $to),
+            'top_categories' => $this->topCategories($seller, $from, $to, $houseOnly),
             'sales_by_division' => $salesByDivision,
             'sales_by_district' => $salesByDistrict,
             'recent_orders' => $this->recentOrders($seller),
@@ -181,6 +183,7 @@ class DashboardController extends Controller
         $revenue = (float) $items($from, $to)->sum('line_subtotal') + $this->partialOrders($from, $to)->sum(fn ($entry) => $this->saleDelta($entry, null, true));
         $previousRevenue = (float) $items($previousFrom, $previousTo)->sum('line_subtotal') + $this->partialOrders($previousFrom, $previousTo)->sum(fn ($entry) => $this->saleDelta($entry, null, true));
         $payload['stats']['revenue'] = round($revenue, 2);
+        $payload['stats']['average_order_value'] = $payload['stats']['orders'] ? round($revenue / $payload['stats']['orders'], 2) : 0;
         $payload['stats']['revenue_change'] = $this->change($revenue, $previousRevenue);
         $payload['stats']['units_sold'] = (int) $items($from, $to)->sum('quantity');
         $payload['sales_trend'] = $this->houseTrend($from->startOfMonth()->subMonths(7), $to);
@@ -304,16 +307,16 @@ class DashboardController extends Controller
         return $result;
     }
 
-    private function pipeline(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
+    private function pipeline(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
     {
         $statuses = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'completed', 'cancelled'];
-        $counts = $this->orders($seller)->placedBetween($from->utc(), $to->utc())->select('status')->get()->countBy('status');
+        $counts = $this->orders($seller)->when($houseOnly, fn ($q) => $q->whereHas('items', fn ($items) => $items->whereNull('seller_id')))->placedBetween($from->utc(), $to->utc())->select('status')->get()->countBy('status');
         return collect($statuses)->map(fn ($status) => ['status' => $status, 'label' => ucfirst($status), 'value' => (int) ($counts[$status] ?? 0)])->values()->all();
     }
 
-    private function topProducts(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
+    private function topProducts(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
     {
-        $rows = $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+        $rows = $this->items($seller)->when($houseOnly, fn ($q) => $q->whereNull('order_items.seller_id'))->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->leftJoin('products', 'products.id', '=', 'order_items.product_id')
             ->selectRaw('order_items.product_id, order_items.product_name, COALESCE(products.slug, order_items.product_slug) as product_slug, order_items.product_thumbnail, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
             ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_slug', 'products.slug', 'order_items.product_thumbnail')->orderByDesc('units_sold')->limit(5)->get()->map(fn ($row) => [
@@ -323,7 +326,7 @@ class DashboardController extends Controller
         foreach ($this->partialOrders($from, $to) as $entry) {
             if ($seller && $entry['order']->isHeldFromSeller()) continue;
             foreach ($entry['order']->items as $item) {
-                if ($seller && (int) $item->seller_id !== (int) $seller->id) continue;
+                if (($houseOnly && $item->seller_id !== null) || ($seller && (int) $item->seller_id !== (int) $seller->id)) continue;
                 foreach ($rows as &$row) {
                     if (($row['product_id'] === null && $item->product_id === null || $row['product_id'] !== null && $item->product_id !== null && (int) $row['product_id'] === (int) $item->product_id) && $row['name'] === $item->product_name && $row['thumbnail'] === $item->product_thumbnail) {
                         $row['revenue'] += ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
@@ -395,7 +398,7 @@ class DashboardController extends Controller
                 ->whereHas('coupon', fn (Builder $coupon) => $coupon->where('seller_id', $seller->id)
                     ->where(fn (Builder $shipping) => $shipping->where('discount_kind', '!=', 'shipping')->where('applies_to', '!=', 'shipping')))
                 ->sum('discount_amount')
-            : (float) Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('discount_total');
+            : ($houseOnly ? $this->houseDiscounts($from, $to) : (float) Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')->sum('discount_total'));
         $shipping = $seller
             ? (float) OrderStoreGroup::query()->where('seller_id', $seller->id)->where('status', '!=', 'cancelled')
                 ->whereHas('order', fn (Builder $order) => $order->visibleToSeller()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))->sum('shipping_charge')
@@ -415,6 +418,9 @@ class DashboardController extends Controller
             $profit += $this->profitDelta($entry, $seller, $houseOnly);
             if ($seller) {
                 $discounts -= $order->storeGroups->filter(fn ($group) => (int) $group->seller_id === (int) $seller->id && ($group->delivery_result !== null || $group->status === 'cancelled'))->sum(fn ($group) => max(0, (float) $group->seller_funded_discount - (float) $group->manual_discount));
+            } elseif ($houseOnly) {
+                $discounts -= $order->storeGroups->filter(fn ($group) => $group->delivery_result !== null || $group->status === 'cancelled')
+                    ->sum(fn ($group) => $this->houseDiscountShare($order->items->where('store_group_id', $group->id), (float) $group->discount_share));
             } else {
                 $discounts -= $order->storeGroups->filter(fn ($group) => $group->delivery_result !== null || $group->status === 'cancelled')->sum('discount_share');
             }
@@ -430,9 +436,25 @@ class DashboardController extends Controller
         return ['gross_sales' => round($gross, 2), 'discounts' => round($discounts, 2), 'returns' => round($returnTotal, 2), 'net_sales' => round($netSales, 2), 'shipping' => round($shipping, 2), 'total_sales' => round($netSales + $shipping, 2), 'profit' => round($profit - $returnedProfit, 2)];
     }
 
-    private function topCategories(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to): array
+    private function houseDiscounts(CarbonImmutable $from, CarbonImmutable $to): float
     {
-        $rows = $this->items($seller)->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
+        $orders = Order::query()->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled')
+            ->whereHas('items', fn ($items) => $items->whereNull('seller_id'))->with(['items', 'storeGroups'])->get();
+        return (float) $orders->sum(function (Order $order): float {
+            if ($order->storeGroups->isEmpty()) return $this->houseDiscountShare($order->items, (float) $order->discount_total);
+            return (float) $order->storeGroups->sum(fn ($group) => $this->houseDiscountShare($order->items->where('store_group_id', $group->id), (float) $group->discount_share));
+        });
+    }
+
+    private function houseDiscountShare(\Illuminate\Support\Collection $items, float $discount): float
+    {
+        $total = (float) $items->sum('line_subtotal');
+        return $total > 0 ? $discount * (float) $items->whereNull('seller_id')->sum('line_subtotal') / $total : 0.0;
+    }
+
+    private function topCategories(?Seller $seller, CarbonImmutable $from, CarbonImmutable $to, bool $houseOnly = false): array
+    {
+        $rows = $this->items($seller)->when($houseOnly, fn ($q) => $q->whereNull('order_items.seller_id'))->whereHas('order', fn (Builder $q) => $q->placedBetween($from->utc(), $to->utc())->where('status', '!=', 'cancelled'))
             ->join('products', 'products.id', '=', 'order_items.product_id')
             ->join('product_categories', 'product_categories.id', '=', 'products.category_id')
             ->selectRaw('product_categories.id, product_categories.name, sum(order_items.quantity) as units_sold, sum(order_items.line_subtotal) as revenue')
@@ -441,7 +463,7 @@ class DashboardController extends Controller
         foreach ($this->partialOrders($from, $to) as $entry) {
             if ($seller && $entry['order']->isHeldFromSeller()) continue;
             foreach ($entry['order']->items as $item) {
-                if (($seller && (int) $item->seller_id !== (int) $seller->id) || ! $item->product?->category_id) continue;
+                if (($houseOnly && $item->seller_id !== null) || ($seller && (int) $item->seller_id !== (int) $seller->id) || ! $item->product?->category_id) continue;
                 foreach ($rows as &$row) if ((int) $row['category_id'] === (int) $item->product->category_id) {
                     $row['revenue'] += ($entry['allocation']['items'][$item->id] ?? 0) / 100 - (float) $item->line_subtotal;
                     break;
