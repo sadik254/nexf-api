@@ -26,8 +26,28 @@ class MediaAssetTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_media_links_accept_videos_and_our_r2_files_but_reject_external_photos(): void
+    {
+        config()->set('filesystems.disks.r2.url', 'https://media.example.test/assets');
+        $admin = Admin::create(['name' => 'Admin', 'email' => 'links-admin@example.test', 'password' => 'password123', 'role' => 'super_admin', 'is_active' => true]);
+        $seller = Seller::create(['seller_name' => 'Seller', 'email' => 'links-seller@example.test', 'store_name' => 'Store', 'store_slug' => 'links-store', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
+        foreach ([[$admin->createToken('admin', ['admin'])->plainTextToken, '/api/admin/media/link'], [$seller->createToken('seller', ['seller'])->plainTextToken, '/api/seller/media/link']] as [$token, $url]) {
+            foreach (['https://youtube.com/watch?v=1', 'https://youtu.be/abc', 'https://player.vimeo.com/video/123', 'https://cdn.example.test/clip.MP4?download=1', 'https://cdn.example.test/clip.webm', 'https://cdn.example.test/clip.mov', 'https://cdn.example.test/clip.m4v', 'https://cdn.example.test/clip.ogv', 'https://cdn.example.test/clip.ogg', 'https://media.example.test/assets/photo.jpg'] as $link) {
+                $this->withToken($token)->postJson($url, ['url' => $link, 'file_name' => 'file'])->assertCreated();
+            }
+            foreach (['https://external.example/photo.jpg', 'https://external.example/photo.jpg?download=clip.mp4', 'https://youtube.com.evil.test/photo', 'https://media.example.test.evil.test/assets/photo.jpg', 'https://media.example.test/assets-extra/photo.jpg', 'https://media.example.test@evil.test/assets/photo.jpg'] as $link) {
+                $this->withToken($token)->postJson($url, ['url' => $link, 'file_name' => 'video.mp4'])->assertUnprocessable()->assertJsonPath('errors.url.0', 'Upload the photo instead of adding its link.');
+            }
+        }
+        $this->withToken($admin->createToken('again', ['admin'])->plainTextToken)->postJson('/api/admin/media/link', ['url' => 'https://cdn.example.test/example.mp4?x=1', 'file_name' => 'no-extension'])->assertCreated()->assertJsonPath('mime_type', 'video/mp4');
+        $legacy = MediaAsset::create(['owner_type' => 'admin', 'owner_id' => $admin->id, 'source' => 'url', 'url' => 'https://external.example/legacy.jpg', 'file_name' => 'legacy.jpg', 'mime_type' => 'image/jpeg']);
+        $this->postJson("/api/admin/media/{$legacy->id}", ['file_name' => 'legacy-renamed.jpg'])->assertOk();
+        $this->postJson("/api/admin/media/{$legacy->id}/delete")->assertOk();
+    }
+
     public function test_media_assets_are_persistent_and_seller_scoped(): void
     {
+        config()->set('filesystems.disks.r2.url', 'https://example.test');
         $first = Seller::create(['seller_name' => 'First', 'email' => 'first-media@example.test', 'store_name' => 'First Store', 'store_slug' => 'first-media', 'kyc_type' => 'nid', 'kyc_number' => '1', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $second = Seller::create(['seller_name' => 'Second', 'email' => 'second-media@example.test', 'store_name' => 'Second Store', 'store_slug' => 'second-media', 'kyc_type' => 'nid', 'kyc_number' => '2', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $firstToken = $first->createToken('test', ['seller:basic'])->plainTextToken;
@@ -152,6 +172,7 @@ class MediaAssetTest extends TestCase
 
     public function test_an_asset_can_be_shared_with_many_store_libraries_and_staff_can_remove_only_their_store_copy(): void
     {
+        config()->set('filesystems.disks.r2.url', 'https://example.test');
         Store::create(['setup_key' => Store::PRIMARY_KEY, 'name' => 'Saved House Store']);
         $first = Seller::create(['seller_name' => 'First', 'email' => 'first-shared-media@example.test', 'store_name' => 'First Store', 'store_slug' => 'first-shared-media', 'kyc_type' => 'nid', 'kyc_number' => '11', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $second = Seller::create(['seller_name' => 'Second', 'email' => 'second-shared-media@example.test', 'store_name' => 'Second Store', 'store_slug' => 'second-shared-media', 'kyc_type' => 'nid', 'kyc_number' => '22', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
@@ -268,6 +289,7 @@ class MediaAssetTest extends TestCase
 
     public function test_console_media_file_names_are_global_and_case_insensitive(): void
     {
+        config()->set('filesystems.disks.r2.url', 'https://example.test');
         $first = Seller::create(['seller_name' => 'First', 'email' => 'global-first@example.test', 'store_name' => 'First Store', 'store_slug' => 'global-first', 'kyc_type' => 'nid', 'kyc_number' => '101', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $second = Seller::create(['seller_name' => 'Second', 'email' => 'global-second@example.test', 'store_name' => 'Second Store', 'store_slug' => 'global-second', 'kyc_type' => 'nid', 'kyc_number' => '102', 'kyc_document_url' => 'https://example.test/id', 'product_category' => 'Clothing', 'status' => 'approved', 'is_active' => true, 'password' => 'password123']);
         $firstToken = $first->createToken('test', ['seller'])->plainTextToken;

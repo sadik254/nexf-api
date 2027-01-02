@@ -97,11 +97,32 @@ class MediaAssetController extends Controller
             'alt_text' => ['nullable', 'string', 'max:255'],
             ...$this->libraryRules(),
         ]);
-        $extension = strtolower(pathinfo($data['file_name'], PATHINFO_EXTENSION));
-        $mime = $data['mime_type'] ?? match ($extension) {
+        $parts = parse_url($data['url']);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $isYoutube = $host === 'youtube.com' || str_ends_with($host, '.youtube.com') || $host === 'youtu.be'
+            || $host === 'youtube-nocookie.com' || str_ends_with($host, '.youtube-nocookie.com');
+        $isVimeo = $host === 'vimeo.com' || str_ends_with($host, '.vimeo.com');
+        $urlExtension = strtolower(pathinfo((string) ($parts['path'] ?? ''), PATHINFO_EXTENSION));
+        $base = parse_url((string) config('filesystems.disks.r2.url')) ?: [];
+        $basePath = rtrim((string) ($base['path'] ?? ''), '/');
+        $isR2 = isset($base['host'], $base['scheme'])
+            && strtolower($base['host']) === $host
+            && strtolower($base['scheme']) === strtolower((string) ($parts['scheme'] ?? ''))
+            && ($base['port'] ?? null) === ($parts['port'] ?? null)
+            && ($basePath === '' || ($parts['path'] ?? '') === $basePath || str_starts_with((string) ($parts['path'] ?? ''), $basePath.'/'));
+        if (! $isR2 && ! $isYoutube && ! $isVimeo && ! in_array($urlExtension, ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'ogg'], true)) {
+            throw ValidationException::withMessages(['url' => ['Upload the photo instead of adding its link.']]);
+        }
+        $extension = $urlExtension ?: strtolower(pathinfo($data['file_name'], PATHINFO_EXTENSION));
+        $mime = $data['mime_type'] ?? match (true) {
+            $isYoutube => 'video/x-youtube',
+            $isVimeo => 'video/x-vimeo',
+            default => match ($extension) {
             'jpg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp',
             'gif' => 'image/gif', 'mp4' => 'video/mp4', 'webm' => 'video/webm', 'mov' => 'video/quicktime',
-            default => null,
+            'm4v' => 'video/x-m4v', 'ogv', 'ogg' => 'video/ogg',
+            default => $data['mime_type'] ?? null,
+            },
         };
         $fileName = $this->nextAvailableFileName($data['file_name']);
         $asset = MediaAsset::create([
